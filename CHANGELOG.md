@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1 (2026-12-10): automatic releases
+
+### Security
+- **Agent binaries rebuilt with the latest Go 1.26 patch.** 0.5.0's standalone agent binaries were built with Go 1.26.0, which has known standard-library vulnerabilities (`net/http`, `crypto/tls`, `crypto/x509`, `net/url` and others). The Docker images were already built with the latest patch. CI and releases now always install the newest Go 1.26 patch and run govulncheck.
+
+### Changed
+- **Releases are automatic.** Changing the version in `internal/version/version.go` (with its `CHANGELOG.md` section) on `main` publishes the release once CI passes: the tag, the `:VERSION`, `:MAJOR.MINOR` and `:latest` images, and the agent binaries. Nobody pushes tags by hand.
+- **`:edge` images:** every commit on `main` that passes CI is published as `ghcr.io/aljaz-h/mindon:edge` and `mindon-agent:edge`, versioned like `0.5.1+edge.abc1234`. An edge build counts as its base version, so the update notice appears only once a newer release is out.
+- README: an **Updating** section (`docker compose pull && docker compose up -d`) and the image tags.
+
 ## 0.5.0 (2026-12-10): Phase 5, polish
 
 The first published release: it also includes everything from the earlier phases (0.1.0 to 0.4.0 in CHANGELOG.md), which were never released on their own.

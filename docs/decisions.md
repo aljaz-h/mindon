@@ -176,3 +176,7 @@ Choices made where the spec left room, following its rule: pick the simpler opti
 ## Go toolchain in CI and releases
 
 Workflows install the latest Go 1.26 patch (`go-version: "1.26"`, `check-latest: true`) instead of the `go 1.26.0` line in `go.mod`. The `go` line is the minimum language version; building release binaries with it left 14 standard-library vulnerabilities in the 0.5.0 agent binaries that govulncheck flagged. Docker images already used `golang:1.26-alpine`, the latest patch.
+
+## Releases come from the version file, not from tags
+
+Pushing to `main` runs CI; once every job passes, a `plan` job reads `internal/version/version.go`. If `vVERSION` isn't tagged yet, `publish.yml` releases it: GitHub release and tag (created by the workflow), agent binaries, and images tagged `VERSION`, `MAJOR.MINOR`, `latest` and `edge`. Otherwise it only pushes `edge`, built as `VERSION+edge.SHA`. The update check ignores `+…` build metadata, so an edge build doesn't nag about the release it's built from. Releases still exist (rather than images only) because the update notice, agent self-update and `install.sh` read them, and pinned version tags are how you roll back. Images are the recommended way to install and update. A missing CHANGELOG section fails the plan before anything is pushed.

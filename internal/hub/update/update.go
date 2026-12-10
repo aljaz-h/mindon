@@ -136,7 +136,8 @@ func (c *Checker) Info() Info {
 
 // Newer reports whether version a is newer than b. Versions are
 // MAJOR.MINOR.PATCH with an optional -suffix; a suffixed version (0.5.0-dev)
-// sorts before the plain one (0.5.0).
+// sorts before the plain one (0.5.0). Build metadata after "+" (the edge
+// image's 0.5.1+edge.abc1234) is ignored, as in semver.
 func Newer(a, b string) bool {
 	pa, sa := parse(a)
 	pb, sb := parse(b)
@@ -151,6 +152,7 @@ func Newer(a, b string) bool {
 func parse(v string) ([3]int, string) {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
 	v, _, _ = strings.Cut(v, " ") // "0.5.0 · built-in"
+	v, _, _ = strings.Cut(v, "+") // "0.5.1+edge.abc1234"
 	core, suffix, _ := strings.Cut(v, "-")
 	var out [3]int
 	for i, p := range strings.SplitN(core, ".", 3) {

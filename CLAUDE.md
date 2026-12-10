@@ -13,6 +13,7 @@ Phase 1 (hub, local agent, remote agents, live metrics), Phase 2 (logs, stored s
 - `make e2e` Playwright flows against a fresh hub (`scripts/e2e.sh`)
 - `make lint` gofmt + go vet
 - `make demo` hub with fake data; sign in with `demo@mindon.local` / `mindon-demo`
+- Releasing: bump `Version` in `internal/version/version.go` and add its `## X.Y.Z (date): …` section to `CHANGELOG.md`, then push to `main`; CI (`ci.yml` → `publish.yml`) tags, releases and pushes the images once every check passes. Never push tags by hand. Every other push to `main` publishes the `:edge` images.
 - Use `./cmd/... ./internal/... ./deploy ./web` rather than `./...` (keeps `web/node_modules` out of Go tooling)
 
 ## Layout

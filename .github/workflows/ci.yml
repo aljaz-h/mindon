@@ -97,3 +97,36 @@ jobs:
           docker run -d --name hub -p 8090:8090 -v /var/run/docker.sock:/var/run/docker.sock:ro -v /proc:/host/proc:ro -v /sys:/host/sys:ro mindon:ci
           for i in $(seq 1 30); do curl -fs localhost:8090/api/health && exit 0; sleep 1; done
           docker logs hub; exit 1
+
+  # On main, once every check has passed: work out whether the version in
+  # internal/version/version.go is new (no tag yet), then publish.
+  plan:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [go, web, e2e, docker]
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        run: |
+          v=$(sed -nE 's/^var Version = "(.*)"/\1/p' internal/version/version.go)
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "bad version '$v' in version.go"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
+            echo "v$v is already released: publishing edge images only"
+          else
+            grep -q "^## $v " CHANGELOG.md || { echo "CHANGELOG.md has no '## $v' section"; exit 1; }
+            echo "releasing v$v"
+            echo "version=$v" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: [plan]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}

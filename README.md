@@ -60,6 +60,24 @@ Click **Add server**, give it a name, and copy one of the three snippets (Docker
 
 <p align="center"><img src="docs/screenshots/add-server.png" alt="Add a server dialog with a Docker Compose snippet and a waiting-for-agent status" width="760"></p>
 
+### Updating
+
+Pull the new image and recreate the container; your data stays in the `mindon-data` volume:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Images on `ghcr.io/aljaz-h/mindon` and `ghcr.io/aljaz-h/mindon-agent`:
+
+| Tag | What it is |
+|---|---|
+| `latest` | The newest release. Use this. |
+| `0.5.1`, `0.5` | A fixed release, or the newest patch of a minor version. Pin one to choose when you update, or to go back. |
+| `edge` | Every commit on `main` that passed CI. Newest features, least tested. |
+
+Settings → About shows when a new release is out. Agents installed as a binary (not Docker) update from there with one click.
+
 ### Try it without servers
 
 ```bash
