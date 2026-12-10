@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/aljaz-h/mindon/internal/hub/backup"
+	"github.com/aljaz-h/mindon/internal/hub/images"
 	"github.com/aljaz-h/mindon/internal/hub/incidents"
 	"github.com/aljaz-h/mindon/internal/hub/store"
 	"github.com/aljaz-h/mindon/internal/hub/update"
@@ -76,6 +77,32 @@ var routeTable = []apiRoute{
 	{method: "GET", path: "/api/containers/{id}/metrics", tag: "Containers", summary: "Container metric history", auth: "viewer", out: store.ContainerSeries{}, query: []string{"range"}},
 	{method: "POST", path: "/api/containers/{id}/actions", tag: "Containers", summary: "start, stop, restart, recreate or remove", auth: "admin", in: obj{"action": ""}, out: protocol.ActionResult{}},
 	{method: "GET", path: "/api/containers/{id}/shell", tag: "Containers", summary: "WebSocket: interactive shell", auth: "admin"},
+
+	// Start page
+	{method: "GET", path: "/api/start", tag: "Start page", summary: "Groups, tiles and settings", auth: "viewer", out: startPage{}},
+	{method: "PUT", path: "/api/start/settings", tag: "Start page", summary: "Title, public view and its domain", auth: "admin", in: startSettings{}, out: startSettings{}},
+	{method: "POST", path: "/api/start/groups", tag: "Start page", summary: "Add a group", auth: "editor", in: store.StartGroup{}, out: store.StartGroup{}},
+	{method: "PUT", path: "/api/start/groups/{id}", tag: "Start page", summary: "Rename a group", auth: "editor", in: store.StartGroup{}, out: store.StartGroup{}},
+	{method: "DELETE", path: "/api/start/groups/{id}", tag: "Start page", summary: "Delete a group; its tiles stay, ungrouped", auth: "editor"},
+	{method: "POST", path: "/api/start/tiles", tag: "Start page", summary: "Add a tile", auth: "editor", in: store.StartTile{}, out: store.StartTile{}},
+	{method: "PUT", path: "/api/start/tiles/{id}", tag: "Start page", summary: "Change a tile", auth: "editor", in: store.StartTile{}, out: store.StartTile{}},
+	{method: "DELETE", path: "/api/start/tiles/{id}", tag: "Start page", summary: "Delete a tile", auth: "editor"},
+	{method: "PUT", path: "/api/start/layout", tag: "Start page", summary: "Save the order of groups and tiles", auth: "editor", in: startLayout{}},
+	{method: "GET", path: "/api/start/suggestions", tag: "Start page", summary: "Tiles for running containers that serve a web app", auth: "editor", out: []tileSuggestion{}},
+	{method: "POST", path: "/api/start/icons", tag: "Start page", summary: "Upload an icon (base64, up to 256 KB)", auth: "editor", in: obj{"data": ""}, out: iconResponse{}},
+	{method: "POST", path: "/api/start/icons/fetch", tag: "Start page", summary: "Fetch an app's own icon from its address", auth: "editor", in: obj{"url": ""}, out: iconResponse{}},
+	{method: "GET", path: "/api/public/start", tag: "Start page", summary: "The public start page, when turned on", out: publicStart{}},
+	{method: "GET", path: "/api/public/start-icons/{id}", tag: "Start page", summary: "A stored icon"},
+
+	// Image updates
+	{method: "GET", path: "/api/image-updates", tag: "Image updates", summary: "Every container's image update status", auth: "viewer", out: imageUpdatesResponse{}},
+	{method: "POST", path: "/api/image-updates/check", tag: "Image updates", summary: "Ask the registries now", auth: "editor", out: obj{"started": false}},
+	{method: "GET", path: "/api/image-updates/settings", tag: "Image updates", summary: "Schedule and notifications", auth: "admin", out: images.Settings{}},
+	{method: "PUT", path: "/api/image-updates/settings", tag: "Image updates", summary: "Change schedule and notifications", auth: "admin", in: images.Settings{}, out: images.Settings{}},
+	{method: "GET", path: "/api/registries", tag: "Image updates", summary: "Registries with saved credentials (passwords are never returned)", auth: "admin", out: []store.Registry{}},
+	{method: "POST", path: "/api/registries", tag: "Image updates", summary: "Save credentials for a private registry", auth: "admin", in: registryInput{}, out: store.Registry{}},
+	{method: "PUT", path: "/api/registries/{id}", tag: "Image updates", summary: "Change saved credentials; an empty password keeps the old one", auth: "admin", in: registryInput{}, out: store.Registry{}},
+	{method: "DELETE", path: "/api/registries/{id}", tag: "Image updates", summary: "Forget a registry's credentials", auth: "admin"},
 
 	// Logs
 	{method: "GET", path: "/api/logs/search", tag: "Logs", summary: "Search stored logs", auth: "viewer", out: obj{}, query: []string{"q", "regex", "containers", "from", "to", "level", "limit", "before"}},

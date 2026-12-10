@@ -147,6 +147,12 @@ export interface LiveContainer {
   startedAt: number;
   labels?: Record<string, string> | null;
   ports?: string[] | null;
+  /** The reference the container was created with (agents 0.6+). */
+  imageRef?: string;
+  imageId?: string;
+  /** Registry digests of the local image, like nginx@sha256:…. */
+  repoDigests?: string[] | null;
+  imageVersion?: string;
   cpu: number;
   mem: number;
   memLimit: number;
@@ -610,4 +616,114 @@ export interface QuietHours {
   from: string;
   to: string;
   tz: string;
+}
+
+// Image updates
+
+export type ImageUpdateState = "update" | "current" | "local" | "pinned" | "ignored" | "unchecked" | "error" | "unknown";
+
+export interface ImageUpdate {
+  containerId: number;
+  systemId: string;
+  name: string;
+  state: string;
+  image: string;
+  ref?: string;
+  status: ImageUpdateState;
+  localDigest?: string;
+  remoteDigest?: string;
+  localVersion?: string;
+  remoteVersion?: string;
+  checkedAt?: number;
+  publishedAt?: number;
+  error?: string;
+}
+
+export interface ImageUpdates {
+  running: boolean;
+  lastRun: number;
+  enabled: boolean;
+  items: ImageUpdate[];
+}
+
+export interface ImageUpdateSettings {
+  enabled: boolean;
+  everyHours: number;
+  notify: boolean;
+  channels: number[];
+}
+
+export interface Registry {
+  id: number;
+  host: string;
+  username: string;
+  hasSecret: boolean;
+  insecure: boolean;
+  createdAt: number;
+}
+
+// Start page
+
+export interface StartGroup {
+  id: number;
+  name: string;
+  position: number;
+}
+
+export interface StartTile {
+  id: number;
+  groupId: number;
+  name: string;
+  url: string;
+  description: string;
+  /** "", "si:<slug>" or "img:<sha256>" */
+  icon: string;
+  position: number;
+  systemId: string;
+  containerName: string;
+  monitorId: number;
+  public: boolean;
+  createdAt: number;
+}
+
+export interface StartSettings {
+  public: boolean;
+  domain: string;
+  title: string;
+}
+
+export interface StartPage {
+  settings: StartSettings;
+  groups: StartGroup[];
+  tiles: StartTile[];
+}
+
+export interface TileSuggestion {
+  key: string;
+  name: string;
+  url: string;
+  description: string;
+  group: string;
+  iconHint: string;
+  image: string;
+  systemId: string;
+  systemName: string;
+  containerName: string;
+  monitorId: number;
+  reason: string;
+}
+
+export interface PublicTile {
+  name: string;
+  url: string;
+  description: string;
+  icon: string;
+  groupId: number;
+  status: "up" | "down" | "";
+}
+
+export interface PublicStart {
+  title: string;
+  groups: StartGroup[];
+  tiles: PublicTile[];
 }

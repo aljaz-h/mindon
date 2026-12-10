@@ -5,14 +5,18 @@ import { PageHeader } from "../components/PageHeader";
 import { Card, EmptyState, ErrorBox, Skeleton } from "../components/ui";
 import { pct, rate } from "../lib/format";
 import { useNow } from "../lib/hooks";
-import { useContainers, useOverview } from "../lib/queries";
+import { useContainers, useImageUpdates, useOverview } from "../lib/queries";
+import { byContainer, effectiveStatus } from "../lib/updates";
 import type { ContainerRow } from "../lib/types";
 import { fuzzy } from "../lib/fuzzy";
 import { ContainerStatus, MemCell } from "./ServerDetail";
+import { UpdateBadge } from "./Updates";
 
 export function ContainersPage() {
   const q = useContainers();
   const overview = useOverview();
+  const imageUpdates = useImageUpdates();
+  const updates = useMemo(() => byContainer(imageUpdates.data?.items), [imageUpdates.data]);
   const now = useNow();
   const [query, setQuery] = useState("");
   const ram = useMemo(() => new Map(overview.data?.systems.map((s) => [s.id, s.ramBytes]) ?? []), [overview.data]);
@@ -95,6 +99,7 @@ export function ContainersPage() {
                           ) : (
                             c.name
                           )}
+                          <UpdateBadge u={effectiveStatus(updates.get(c.id), c)} />
                         </td>
                         <td className="max-w-[300px] truncate px-5 py-3 font-mono text-[14px] text-muted" title={c.image}>
                           {c.image}

@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
 	"html"
 	"net"
 	"net/http"
@@ -255,40 +254,18 @@ func (s *Server) monitorSuggestions(w http.ResponseWriter, r *http.Request) {
 			if c.State != "running" {
 				continue
 			}
-			urls, sources := labelHosts(c.Labels)
-			for i, u := range urls {
-				if have["http "+u] {
+			for _, wu := range containerURLs(sys, c.Labels, c.Ports) {
+				if have["http "+wu.URL] {
 					continue
 				}
-				cfg, _ := json.Marshal(monitor.Config{URL: u})
-				host := strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://")
-				out = append(out, suggestion{Key: "http " + u, Name: host, Type: "http", Config: cfg, SystemID: sys.ID, SystemName: sys.Name,
-					ContainerName: c.Name, Reason: sources[i] + " on " + c.Name})
-				have["http "+u] = true
-			}
-			if len(urls) == 0 && sys.IP != "" {
-				for _, p := range c.Ports {
-					pub, rest, _ := strings.Cut(p, ":")
-					if !strings.HasSuffix(rest, "/tcp") {
-						continue
-					}
-					port, err := strconv.Atoi(pub)
-					if err != nil || !webPort(strings.TrimSuffix(rest, "/tcp")) {
-						continue
-					}
-					scheme := "http"
-					if port == 443 || port == 8443 {
-						scheme = "https"
-					}
-					u := scheme + "://" + net.JoinHostPort(sys.IP, pub)
-					if have["http "+u] {
-						continue
-					}
-					cfg, _ := json.Marshal(monitor.Config{URL: u, IgnoreTLS: scheme == "https"})
-					out = append(out, suggestion{Key: "http " + u, Name: c.Name, Type: "http", Config: cfg, SystemID: sys.ID, SystemName: sys.Name,
-						ContainerName: c.Name, Reason: fmt.Sprintf("port %s published by %s", pub, c.Name)})
-					have["http "+u] = true
+				cfg, _ := json.Marshal(monitor.Config{URL: wu.URL, IgnoreTLS: wu.Insecure})
+				name := c.Name
+				if wu.FromLabel {
+					name = strings.TrimPrefix(strings.TrimPrefix(wu.URL, "https://"), "http://")
 				}
+				out = append(out, suggestion{Key: "http " + wu.URL, Name: name, Type: "http", Config: cfg, SystemID: sys.ID, SystemName: sys.Name,
+					ContainerName: c.Name, Reason: wu.Why(c.Name)})
+				have["http "+wu.URL] = true
 			}
 			if c.Health != "" && !have["docker "+sys.ID+"/"+c.Name] {
 				cfg, _ := json.Marshal(monitor.Config{RequireHealthy: true})
@@ -298,6 +275,53 @@ func (s *Server) monitorSuggestions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// webURL is an address a container serves, and why we think so.
+type webURL struct {
+	URL       string
+	Reason    string
+	Insecure  bool // https on a raw port: likely a self-signed certificate
+	FromLabel bool // from a reverse proxy label, so a real host name
+}
+
+// Why says where the address came from: "Traefik rule on blog",
+// "port 8080 published by blog".
+func (w webURL) Why(container string) string {
+	if w.FromLabel {
+		return w.Reason + " on " + container
+	}
+	return w.Reason + " by " + container
+}
+
+// containerURLs guesses the web addresses of a container: reverse proxy
+// labels (Traefik, Caddy) first; otherwise published web ports on the
+// server's address.
+func containerURLs(sys store.System, labels map[string]string, ports []string) []webURL {
+	var out []webURL
+	urls, sources := labelHosts(labels)
+	for i, u := range urls {
+		out = append(out, webURL{URL: u, Reason: sources[i], FromLabel: true})
+	}
+	if len(out) > 0 || sys.IP == "" {
+		return out
+	}
+	for _, p := range ports {
+		pub, rest, _ := strings.Cut(p, ":")
+		if !strings.HasSuffix(rest, "/tcp") {
+			continue
+		}
+		port, err := strconv.Atoi(pub)
+		if err != nil || !webPort(strings.TrimSuffix(rest, "/tcp")) {
+			continue
+		}
+		scheme := "http"
+		if port == 443 || port == 8443 {
+			scheme = "https"
+		}
+		out = append(out, webURL{URL: scheme + "://" + net.JoinHostPort(sys.IP, pub), Reason: "port " + pub + " published", Insecure: scheme == "https"})
+	}
+	return out
 }
 
 // webPort guesses whether a container port speaks HTTP: common web ports,

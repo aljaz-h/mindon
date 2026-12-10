@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aljaz-h/mindon/internal/hub/netguard"
 	"io"
 	"net"
 	"net/http"
@@ -101,7 +102,7 @@ func checkHTTP(ctx context.Context, c Config, timeout time.Duration) Result {
 	codes, _ := parseCodes(c.AcceptedCodes)
 	tr := &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
-		DialContext:         guardedDialer().DialContext,
+		DialContext:         netguard.Dialer().DialContext,
 		TLSClientConfig:     &tls.Config{InsecureSkipVerify: c.IgnoreTLS}, //nolint:gosec // user's choice per monitor
 		DisableKeepAlives:   true,
 		TLSHandshakeTimeout: timeout,
@@ -263,7 +264,7 @@ func jsonQuery(data []byte, path string) (string, error) {
 func checkTCP(ctx context.Context, c Config) Result {
 	addr := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 	start := time.Now()
-	conn, err := guardedDialer().DialContext(ctx, "tcp", addr)
+	conn, err := netguard.Dialer().DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return fail("%s", describeNetErr(err))
 	}
@@ -292,7 +293,7 @@ func checkSSL(ctx context.Context, c Config) Result {
 		port = 443
 	}
 	start := time.Now()
-	d := &tls.Dialer{NetDialer: guardedDialer(), Config: &tls.Config{ServerName: c.Host, MinVersion: tls.VersionTLS12}}
+	d := &tls.Dialer{NetDialer: netguard.Dialer(), Config: &tls.Config{ServerName: c.Host, MinVersion: tls.VersionTLS12}}
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(c.Host, strconv.Itoa(port)))
 	if err != nil {
 		var certErr *tls.CertificateVerificationError

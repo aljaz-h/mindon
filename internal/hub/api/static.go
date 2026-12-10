@@ -47,6 +47,9 @@ func (s *Server) static() http.Handler {
 		// A status page on its own domain: the app renders only that page.
 		if page, err := s.Store.StatusPageByDomain(r.Context(), requestHost(r)); err == nil {
 			index = []byte(strings.Replace(string(index), "</head>", statusMeta(page.Slug)+"</head>", 1))
+		} else if s.startDomain(r.Context(), requestHost(r)) {
+			// The public start page on its own domain.
+			index = []byte(strings.Replace(string(index), "</head>", startMeta()+"</head>", 1))
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")

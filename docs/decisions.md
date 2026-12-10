@@ -180,3 +180,25 @@ Workflows install the latest Go 1.26 patch (`go-version: "1.26"`, `check-latest:
 ## Releases come from the version file, not from tags
 
 Pushing to `main` runs CI; once every job passes, a `plan` job reads `internal/version/version.go`. If `vVERSION` isn't tagged yet, `publish.yml` releases it: GitHub release and tag (created by the workflow), agent binaries, and images tagged `VERSION`, `MAJOR.MINOR`, `latest` and `edge`. Otherwise it only pushes `edge`, built as `VERSION+edge.SHA`. The update check ignores `+…` build metadata, so an edge build doesn't nag about the release it's built from. Releases still exist (rather than images only) because the update notice, agent self-update and `install.sh` read them, and pinned version tags are how you roll back. Images are the recommended way to install and update. A missing CHANGELOG section fails the plan before anything is pushed.
+
+## Phase 6
+
+**An update is a digest the container doesn't have.** The agent reports the reference a container was created with (`Config.Image`, not the resolved image name) and the image's `RepoDigests`; the hub asks the registry what the tag points to now. If that digest isn't among the local repo digests for the same repository, there's an update. Comparing version labels or tags was the alternative, but most images have no version label and tags like `latest` or `1.27` move without changing name. Digests work for every image and answer "is there something newer to pull for this tag", which is what a person wants to know.
+
+**HEAD only, one per image, a few at a time.** A `HEAD` on the manifest (with the index and manifest `Accept` types) returns `Docker-Content-Digest` and doesn't count against Docker Hub's pull limit. Containers sharing a reference share one request; at most 2 run per registry and 6 overall. GET-and-hash is the fallback only for registries that leave the header out. The version label is read from the image config only when an update is found, to keep the request count down.
+
+**Pinned and locally built images are "can't check", never "up to date".** Saying a container is current when nobody asked a registry would be the one wrong answer worth avoiding. Errors keep the last known digest and are shown with the registry's reason.
+
+**One grouped notification per check run, once per digest per container.** `update_notified` holds the digest a container was last notified about, so re-checks stay quiet and a newer push notifies again. A run that finds six updates sends one message listing them instead of six.
+
+**Token realms must be HTTPS.** The registry's `WWW-Authenticate` names where to get a token; sending saved credentials to an `http://` realm (or one on a link-local or metadata address, refused by the shared `netguard` dialer) would leak them. Only registries marked "Plain HTTP" may use HTTP realms.
+
+**`/api/image-updates`, not `/api/updates`.** `/api/updates` already means "a new Mindon release", and changing it would break API users.
+
+**Start page tiles link to things Mindon already knows.** A tile stores a URL plus an optional container (system + name, which survives recreation, unlike the container id) and monitor. Its status is derived in the browser from data the app already streams, so the start page costs no extra polling. The public view gets only up, down or nothing, computed on the hub, so visitors never see containers, metrics or incident titles.
+
+**Suggestions reuse the monitor heuristics, plus Homepage labels.** Traefik `Host()` rules, Caddy labels and published ports produce the URL the same way as monitor suggestions (one shared function); `homepage.*` labels take precedence when present, so a stack labelled for Homepage moves over unchanged.
+
+**Icons: a curated Simple Icons subset, generated at build time.** 120 icons of common self-hosted apps (CC0), about 160 KB, in a chunk loaded only by the start page and icon picker. Bundling the whole set (3,000+ icons, several MB) would bloat the app for little gain; dashboard-icons and similar sets aren't CC0. Missing apps get a fetched favicon, an upload or a letter tile.
+
+**Favicons are fetched by the hub once and stored.** The browser never loads icons from other hosts, so the page renders offline and visitors' browsers don't contact internal services. The fetch uses the `netguard` dialer, at most 3 redirects and 256 KB, and skips TLS verification because homelab services often use self-signed certificates and the result is only an image that is checked by content sniffing. Icons are stored by content hash and served with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, so an uploaded SVG can't run script even if opened directly.

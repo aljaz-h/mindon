@@ -20,7 +20,10 @@ import { OverviewPage } from "./pages/Overview";
 import { ServerDetailPage } from "./pages/ServerDetail";
 import { ServersPage } from "./pages/Servers";
 import { SettingsPage, settingsTabs, type SettingsTab } from "./pages/Settings";
+import { PublicStartPage, isStartDomain } from "./pages/PublicStart";
 import { PublicStatusPage, customDomainSlug } from "./pages/PublicStatus";
+import { StartPage } from "./pages/Start";
+import { UpdatesPage } from "./pages/Updates";
 import { StatusPageEditor, StatusPagesPage } from "./pages/StatusPages";
 
 function Splash() {
@@ -63,12 +66,15 @@ function Shell() {
 
 // A custom domain pointed at the hub serves its status page on every path.
 const domainSlug = customDomainSlug();
+// Likewise for the start page's own host name.
+const startDomain = isStartDomain();
 
 /** Public status pages skip sign-in; everything else goes through the app. */
 function Root() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   if (domainSlug) return <PublicStatusPage slug={null} />;
-  if (path.startsWith("/status/")) return <Outlet />;
+  if (startDomain) return <PublicStartPage />;
+  if (path.startsWith("/status/") || path === "/home") return <Outlet />;
   return <AppRoot />;
 }
 
@@ -141,6 +147,11 @@ function PublicBySlug() {
   return <PublicStatusPage slug={slug} />;
 }
 
+const startRoute = createRoute({ getParentRoute: () => rootRoute, path: "/start", component: StartPage });
+const updatesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/updates", component: UpdatesPage });
+// Public, like status pages: the start page when an admin made it public.
+const publicStartRoute = createRoute({ getParentRoute: () => rootRoute, path: "/home", component: PublicStartPage });
+
 const routeTree = rootRoute.addChildren([
   overviewRoute,
   serversRoute,
@@ -154,6 +165,9 @@ const routeTree = rootRoute.addChildren([
   statusRoute,
   statusEditRoute,
   publicStatusRoute,
+  startRoute,
+  updatesRoute,
+  publicStartRoute,
   settingsRoute,
 ]);
 

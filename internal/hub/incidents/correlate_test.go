@@ -121,7 +121,7 @@ func TestLikelyCauseRules(t *testing.T) {
 	base := func() *facts {
 		return &facts{oom: map[string]int64{}, exitCodes: map[string]int{}, restartedLate: map[string]bool{}, memPeak: map[string]float64{},
 			memLimit: map[string]float64{}, hostMemPeak: map[string]float64{}, diskPeak: map[string]float64{}, hostOffline: map[string]bool{},
-			logErrors: map[string]string{}, stopped: map[string]bool{}, sysNames: map[string]string{"s": "nas-01"}}
+			logErrors: map[string]string{}, stopped: map[string]bool{}, updated: map[string]string{}, sysNames: map[string]string{"s": "nas-01"}}
 	}
 	cts := []containerRef{{SystemID: "s", Name: "db"}}
 	cases := []struct {
@@ -141,6 +141,10 @@ func TestLikelyCauseRules(t *testing.T) {
 		}, "TLS certificate problem"},
 		{"dns", func(f *facts) { f.checkErrors = []string{"dial tcp: lookup api.example.com: no such host"} }, "DNS lookup failed"},
 		{"offline", func(f *facts) { f.hostOffline["s"] = true }, "Host nas-01 went offline"},
+		{"updated", func(f *facts) { f.updated["db"] = "Container db updated: 16.2 → 17.0" }, "Container db was just updated"},
+		{"crash after update is still a crash", func(f *facts) {
+			f.exitCodes["db"], f.stopped["db"], f.updated["db"] = 1, true, "Container db updated: 16.2 → 17.0"
+		}, "Container db crashed"},
 	}
 	for _, c := range cases {
 		f := base()

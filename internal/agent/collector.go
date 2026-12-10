@@ -25,6 +25,7 @@ type Collector struct {
 	mu      sync.Mutex
 	prev    map[string]containerPrev
 	inspect map[string]inspectEntry
+	images  map[string]imageEntry
 }
 
 // NewCollector creates a collector. Docker metrics are enabled when a socket
@@ -40,7 +41,7 @@ func NewCollector(dockerSocket string, log *slog.Logger) *Collector {
 			}
 		}
 	}
-	c := &Collector{log: log, prev: map[string]containerPrev{}, inspect: map[string]inspectEntry{}}
+	c := &Collector{log: log, prev: map[string]containerPrev{}, inspect: map[string]inspectEntry{}, images: map[string]imageEntry{}}
 	if dockerSocket != "" && dockerapi.SocketAvailable(dockerSocket) {
 		c.docker = dockerapi.New(dockerSocket)
 	}

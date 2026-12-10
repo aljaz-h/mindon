@@ -6,14 +6,14 @@
 
 <p align="center">
   Self-hosted monitoring for homelabs and small servers.<br>
-  Server metrics, Docker containers, logs and uptime checks in <b>one app</b>, linked together.
+  Server metrics, Docker containers, logs, uptime checks, image updates and a start page in <b>one app</b>, linked together.
 </p>
 
 <p align="center"><img src="docs/screenshots/overview.png" alt="Mindon overview: summary cards, a systems table with CPU, memory and disk meters, and a recent events feed" width="900"></p>
 
 > *Mindon* is Quenya for "tower", after the Mindon Eldaliéva, whose lamp could be seen from far away.
 
-**Status:** Phases 1–3 of 5 are done: the hub, the built-in local agent, remote agents, live metrics, Docker logs with search, storage, alerts and container actions, and uptime monitors with notifications and public status pages. Alert rules and incident timelines are next (see [the roadmap](#roadmap)).
+**Status:** all six phases on [the roadmap](#roadmap) are done: metrics, logs, uptime and status pages, incidents, users and API, and image updates with a start page.
 
 ## Quick start (60 seconds)
 
@@ -111,6 +111,8 @@ This builds everything and starts the hub with five fake servers, 43 containers,
 | **Prometheus** | `/metrics` exposes servers, filesystems, containers, monitors (up, latency, uptime, certificate days) and open incidents for Grafana or alerting you already have. |
 | **Badges** | SVG badges for status pages and the monitors on them: status, uptime (24h or 30d) or response time, for READMEs and wikis. |
 | **Backups** | Download a backup or restore one from Settings; scheduled backups to a folder or any S3-compatible bucket (AWS, Backblaze B2, MinIO, Garage, R2), keeping the last N. |
+| **Image updates** | Every few hours (6 by default) the hub asks each image's registry whether its tag now points to a newer image, one request per image however many containers use it, without pulling and without counting against Docker Hub's pull limits. Containers with a newer image get an "Update" badge; the Updates page lists them with versions (`1.27.3 → 1.27.4`) when the image is labelled; one notification per new image, never one per check; one click pulls and recreates the container, and "image updated" lands on its timeline (and in an incident's, if one follows). Private registries take a user and token, stored encrypted. Pinned (`@sha256:`) and locally built images are listed as "can't check", never as up to date. |
+| **Start page** | Tiles for the apps you run, in groups, each linked to its container and monitor: up or down, response time, CPU and memory, an update badge, and red during an incident. Mindon suggests tiles from Traefik, Caddy and Homepage labels and published ports. Icons work offline: 120 bundled app icons, the site's own icon (fetched once by the hub), an upload, or a letter. Optional public view at `/home` or on its own host name, showing only up or down. ⌘K finds services. |
 | **Updates** | Settings → About says when a new release is out (a small notice in the sidebar too), and remote agents installed from the binary update themselves with one click, checksum-verified. |
 | **Phone and PWA** | Every page works on a phone; add Mindon to your home screen for a full-screen app. |
 
@@ -123,6 +125,10 @@ This builds everything and starts the hub with five fake servers, 43 containers,
 <p align="center"><img src="docs/screenshots/monitors.png" alt="Monitors list grouped by Public, Certificates and Home, with a strip of recent checks, uptime for 24 hours and 30 days, and response time per monitor" width="900"></p>
 
 <p align="center"><img src="docs/screenshots/monitor.png" alt="Monitor detail: down for 3 minutes with HTTP 502, uptime and response-time cards, recent checks, a response-time chart, status changes and notifications sent" width="900"></p>
+
+<p align="center"><img src="docs/screenshots/start.png" alt="Start page: service tiles grouped into Home, Media, Public and Lab, each with its icon, up status, response time, CPU and memory and an update badge; the API tile is red during an incident" width="900"></p>
+
+<p align="center"><img src="docs/screenshots/updates.png" alt="Updates page: six containers with newer images, each with its version change such as 1.124.0 → 1.124.2 and an Update button" width="900"></p>
 
 <p align="center"><img src="docs/screenshots/status-page.png" alt="Public status page in light theme: overall state, an open incident, and 90-day uptime bars per service" width="700"></p>
 
@@ -140,6 +146,8 @@ This builds everything and starts the hub with five fake servers, 43 containers,
 | Uptime checks, notifications and status pages | ✅ | – | – | ✅ |
 | Monitors suggested from your containers | ✅ | – | – | – |
 | Incidents that link checks, containers, logs and metrics | ✅ | – | – | – |
+| Image update checks | ✅ | – | – | – |
+| Start page of your services with live status | ✅ | – | – | – |
 | Agents dial out (no open ports) | ✅ | optional | – | n/a |
 | Containers to run for a single server | 1 | 2 | 1 | 1 |
 
@@ -163,6 +171,7 @@ Everything has a default. Set these only if you need them:
 | `MINDON_TRUSTED_PROXIES` | private addresses | Who may set `X-Forwarded-For`: `none`, or addresses/CIDRs such as `172.18.0.0/16` |
 | `MINDON_SETUP_CODE` | random, printed on first start | Fixed setup code for scripted installs |
 | `MINDON_UPDATE_CHECK` | `true` | Look for new releases on GitHub once a day (nothing about you is sent) |
+| `MINDON_IMAGE_UPDATES` | `true` | Check container images for updates (schedule in Settings → Updates). Needs access to the registries your images come from |
 | `MINDON_METRICS_PUBLIC` | `false` | Serve `/metrics` without an API key, for a scraper on a trusted network |
 | `MINDON_OIDC_ISSUER` | – | Turns on single sign-on, e.g. `https://auth.example.com/application/o/mindon` |
 | `MINDON_OIDC_CLIENT_ID` / `_CLIENT_SECRET` | – | The client registered at your provider; redirect URL `https://<mindon>/api/auth/sso/callback` |
@@ -181,6 +190,20 @@ Log storage (retention, default 7 days, and a daily size cap, default 500 MB) is
 - **Push monitors** give you a URL such as `https://mindon.example.com/push/abc123`. Call it from your job (`curl -fsS -m 10 --retry 3 <url>`); no call within the interval means down. Add `?status=down&msg=…` to report a failure yourself.
 - **Domain expiry** uses public RDAP (rdap.org), so it needs internet access; everything else works offline.
 - **Custom domains for status pages:** set the domain on the page, point DNS at your reverse proxy and forward it to Mindon with the original `Host` header. Mindon serves that page on `/`.
+
+### Image updates
+
+- **How it decides:** the agent reports which image each container was created from (`nginx:1.27`) and that image's digest. The hub asks the registry for the digest the tag points to now (a `HEAD` request, which Docker Hub doesn't count as a pull). Different means an update. So `latest` and `1.27` get updates; `1.27.3` only if it was re-pushed.
+- **Skip a container** with the label `mindon.updates=false`. Pinned digests and images you built yourself can't be checked and say so.
+- **Private registries:** Settings → Updates → Add registry (`ghcr.io`, `registry.lan:5000`, …) with a user and a token that can read. Docker Hub works without one; adding yours raises its rate limit. An HTTP-only registry on your network needs "Plain HTTP".
+- **Updating** uses the container's pull and recreate action, so it needs container actions turned on for that server and an admin. Compose users can also run `docker compose pull && docker compose up -d` as usual; the badge clears either way.
+- **Agents before 0.6.0** don't report digests: their containers are listed as "can't check" with a note to update the agent.
+
+### Start page
+
+- Open **Start**, then **Edit**: add the suggested services with one click, or add tiles yourself. Link a tile to a container and a monitor to get its live status.
+- **Homepage labels** (`homepage.name`, `.href`, `.description`, `.icon`, `.group`) are read too, so a stack already labelled for Homepage needs nothing new.
+- **Public view:** admins can make the page public at `/home`, or give it its own host name (point it at Mindon like a status page domain). Visitors see the tiles marked public, with up or down only.
 
 ### API, Prometheus and badges
 
@@ -283,7 +306,8 @@ Layout: `cmd/hub` and `cmd/agent` are the two binaries; `internal/agent` holds t
 3. ✅ Uptime checks, notifications (Discord, Telegram, ntfy, Gotify, Slack, email, webhooks), public status pages
 4. ✅ Alert rules and incidents: one timeline that links metrics, container events, logs and checks, with a likely cause
 5. ✅ Polish: roles, 2FA, single sign-on, API keys and OpenAPI, backups, Prometheus endpoint, badges, agent self-update, phone layouts and PWA
+6. ✅ Image updates (replacing What's Up Docker, Diun or Watchtower's checks) and a start page (replacing Homepage, Homarr or Heimdall)
 
 ## License
 
-MIT
+MIT. The bundled app icons come from [Simple Icons](https://simpleicons.org) (CC0); the brands and logos belong to their owners and are shown only to label links to their apps.

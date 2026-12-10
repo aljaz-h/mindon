@@ -26,6 +26,16 @@ type inspectEntry struct {
 
 const inspectTTL = 60 * time.Second
 
+// imageEntry is what the hub needs to know about a local image. Image IDs
+// are content hashes, so entries never go stale; unused ones are dropped.
+type imageEntry struct {
+	digests []string
+	version string
+}
+
+// VersionLabel is the OCI annotation images use for their version.
+const VersionLabel = "org.opencontainers.image.version"
+
 func (c *Collector) collectContainers(ctx context.Context) (protocol.ContainerMetrics, error) {
 	list, err := c.docker.Containers(ctx)
 	if err != nil {
@@ -54,7 +64,20 @@ func (c *Collector) collectContainers(ctx context.Context) (protocol.ContainerMe
 	for id := range c.prev {
 		if !live[id] {
 			delete(c.prev, id)
+		}
+	}
+	for id := range c.inspect {
+		if !live[id] {
 			delete(c.inspect, id)
+		}
+	}
+	images := map[string]bool{}
+	for _, s := range out {
+		images[s.ImageID] = true
+	}
+	for id := range c.images {
+		if !images[id] {
+			delete(c.images, id)
 		}
 	}
 	c.mu.Unlock()
@@ -96,7 +119,13 @@ func healthFromStatus(status string) string {
 
 // enrich adds restart count (from a cached inspect) and resource usage.
 func (c *Collector) enrich(ctx context.Context, s *protocol.ContainerStat, ct dockerapi.Container) {
+	// ImageID is sent only with its digests, so the hub never mistakes a
+	// failed lookup for a locally built image.
+	if img, ok := c.imageCached(ctx, ct.ImageID); ok {
+		s.ImageID, s.RepoDigests, s.ImageVersion = ct.ImageID, img.digests, img.version
+	}
 	if ins, ok := c.inspectCached(ctx, ct.ID); ok {
+		s.ImageRef = ins.Config.Image
 		s.RestartCount = ins.RestartCount
 		s.StartedAt = ins.StartedAtUnix()
 		if ins.State.Health != nil && s.Health == "" {
@@ -154,6 +183,27 @@ func (c *Collector) inspectCached(ctx context.Context, id string) (dockerapi.Ins
 	c.inspect[id] = inspectEntry{data: ins, at: time.Now()}
 	c.mu.Unlock()
 	return ins, true
+}
+
+func (c *Collector) imageCached(ctx context.Context, id string) (imageEntry, bool) {
+	if id == "" {
+		return imageEntry{}, false
+	}
+	c.mu.Lock()
+	e, ok := c.images[id]
+	c.mu.Unlock()
+	if ok {
+		return e, true
+	}
+	info, err := c.docker.ImageInspect(ctx, id)
+	if err != nil {
+		return imageEntry{}, false
+	}
+	e = imageEntry{digests: info.RepoDigests, version: info.Config.Labels[VersionLabel]}
+	c.mu.Lock()
+	c.images[id] = e
+	c.mu.Unlock()
+	return e, true
 }
 
 func (c *Collector) forgetInspect(id string) {

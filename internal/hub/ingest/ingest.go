@@ -4,8 +4,10 @@ package ingest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -78,13 +80,15 @@ type Service struct {
 
 	mu      sync.RWMutex
 	snaps   map[string]*Snapshot
-	health  map[string]string // systemID/name -> last health
+	health  map[string]string                      // systemID/name -> last health
+	images  map[string]map[string]store.ImageState // systemID -> name -> image
 	started time.Time
 }
 
 // New creates the ingest service.
 func New(st *store.Store, broker *live.Broker, log *slog.Logger) *Service {
-	return &Service{st: st, live: broker, log: log, snaps: map[string]*Snapshot{}, health: map[string]string{}, started: time.Now()}
+	return &Service{st: st, live: broker, log: log, snaps: map[string]*Snapshot{}, health: map[string]string{},
+		images: map[string]map[string]store.ImageState{}, started: time.Now()}
 }
 
 // Snapshot returns a copy of a system's latest state.
@@ -104,6 +108,7 @@ func (s *Service) Snapshot(systemID string) Snapshot {
 func (s *Service) Forget(systemID string) {
 	s.mu.Lock()
 	delete(s.snaps, systemID)
+	delete(s.images, systemID)
 	s.mu.Unlock()
 }
 
@@ -223,9 +228,14 @@ func (s *Service) hostMetrics(ctx context.Context, systemID string, ts int64, m 
 }
 
 func (s *Service) containerMetrics(ctx context.Context, systemID string, ts int64, m protocol.ContainerMetrics) error {
+	changed := s.imageChanges(ctx, systemID, m)
 	ids, err := s.st.SaveContainerMetrics(ctx, systemID, ts, m)
 	if err != nil {
 		return err
+	}
+	for _, ch := range changed {
+		ch.ContainerID = ids[ch.name]
+		s.addEvent(ctx, ch.Event)
 	}
 	list := make([]LiveContainer, 0, len(m.Containers))
 	for _, c := range m.Containers {
@@ -245,6 +255,88 @@ func (s *Service) containerMetrics(ctx context.Context, systemID string, ts int6
 
 	s.live.Publish("", "system.containers", map[string]any{"systemId": systemID, "ts": ts, "containers": list, "counts": counts})
 	return nil
+}
+
+type imageChange struct {
+	store.Event
+	name string
+}
+
+// imageChanges finds containers now running a different image than last
+// time: an update (pull and recreate, compose up, Watchtower) or a new tag.
+// The first sample after a hub start is compared with the database.
+func (s *Service) imageChanges(ctx context.Context, systemID string, m protocol.ContainerMetrics) []imageChange {
+	s.mu.Lock()
+	known, ok := s.images[systemID]
+	s.mu.Unlock()
+	if !ok {
+		var err error
+		if known, err = s.st.ContainerImages(ctx, systemID); err != nil {
+			return nil
+		}
+	}
+	next := make(map[string]store.ImageState, len(known))
+	maps.Copy(next, known)
+	var out []imageChange
+	for _, c := range m.Containers {
+		if c.ImageID == "" {
+			continue
+		}
+		cur := store.ImageState{ImageRef: c.ImageRef, ImageID: c.ImageID, Version: c.ImageVersion, RepoDigests: c.RepoDigests}
+		if cur.ImageRef == "" {
+			cur.ImageRef = known[c.Name].ImageRef
+		}
+		prev := known[c.Name]
+		next[c.Name] = cur
+		if prev.ImageID == "" || prev.ImageID == cur.ImageID {
+			continue
+		}
+		out = append(out, imageChange{name: c.Name, Event: imageEvent(systemID, c.Name, prev, cur)})
+	}
+	s.mu.Lock()
+	s.images[systemID] = next
+	s.mu.Unlock()
+	return out
+}
+
+func imageEvent(systemID, name string, prev, cur store.ImageState) store.Event {
+	from, to := imageLabel(prev), imageLabel(cur)
+	if prev.ImageRef == cur.ImageRef && prev.Version != "" && cur.Version != "" && prev.Version != cur.Version {
+		from, to = prev.Version, cur.Version
+	}
+	text := fmt.Sprintf("Container %s updated: %s → %s", name, from, to)
+	if prev.ImageRef == cur.ImageRef && (from == to || prev.Version == "" || cur.Version == "") {
+		text = fmt.Sprintf("Container %s updated to a new %s image", name, cur.ImageRef)
+		if cur.Version != "" {
+			text += " (" + cur.Version + ")"
+		}
+	}
+	ref, _ := json.Marshal(map[string]string{"fromImage": prev.ImageRef, "toImage": cur.ImageRef, "fromVersion": prev.Version,
+		"toVersion": cur.Version, "fromId": shortID(prev.ImageID), "toId": shortID(cur.ImageID)})
+	return store.Event{TS: time.Now().UnixMilli(), SystemID: systemID, Source: "container", Kind: "container.image_updated",
+		Severity: "info", Text: text, Ref: string(ref)}
+}
+
+func imageLabel(st store.ImageState) string {
+	switch {
+	case st.ImageRef != "" && st.Version != "":
+		return st.ImageRef + " (" + st.Version + ")"
+	case st.ImageRef != "":
+		return st.ImageRef
+	}
+	return shortID(st.ImageID)
+}
+
+func shortID(id string) string {
+	id = strings.TrimPrefix(id, "sha256:")
+	return id[:min(12, len(id))]
+}
+
+// ForgetImages drops a system's remembered images (tests, deleted systems).
+func (s *Service) ForgetImages(systemID string) {
+	s.mu.Lock()
+	delete(s.images, systemID)
+	s.mu.Unlock()
 }
 
 func (s *Service) dockerEvent(ctx context.Context, systemID string, e protocol.DockerEvent) {

@@ -44,6 +44,7 @@ type fakeContainer struct {
 	restarts    int
 	startedAgo  time.Duration
 	net         float64 // bytes/s
+	labels      map[string]string
 }
 
 type profile struct {
@@ -75,6 +76,13 @@ func profiles() []*profile {
 	oldWiki.state = "exited"
 	blog := run("blog", "ghost:5-alpine", 0, 0)
 	blog.state = "exited"
+	// Labelled for Traefik and Homepage, so the start page has suggestions.
+	ntfy := run("ntfy", "binwiederhier/ntfy:v2", 0.2, 25)
+	ntfy.labels = map[string]string{"traefik.enable": "true", "traefik.http.routers.ntfy.rule": "Host(`ntfy.example.com`)"}
+	headscale := run("headscale", "headscale/headscale:0.23", 0.3, 40)
+	headscale.labels = map[string]string{"traefik.http.routers.headscale.rule": "Host(`vpn.example.com`)"}
+	umami := run("umami", "ghcr.io/umami-software/umami:postgresql-latest", 0.8, 190)
+	umami.labels = map[string]string{"homepage.name": "Umami", "homepage.href": "https://stats.example.com", "homepage.description": "Website analytics", "homepage.group": "Public", "homepage.icon": "umami.png"}
 	return []*profile{
 		{id: "demo-nas-01", name: "nas-01", tags: "home, storage", cpuModel: "Intel N100", os: "Debian GNU/Linux 12 (bookworm)", kern: "6.1.0-28-amd64",
 			cores: 4, ramGB: 16, ip: "192.168.1.20", upDays: 31, cpu: 41, mem: 0.80, disk: 0.72, diskGB: 3700, rx: 4.1, tx: 0.8, temp: 54, memClimb: true,
@@ -93,7 +101,7 @@ func profiles() []*profile {
 		{id: "demo-vps-fra-1", name: "vps-fra-1", tags: "cloud", cpuModel: "AMD EPYC-Milan Processor", os: "Debian GNU/Linux 12 (bookworm)", kern: "6.1.0-27-cloud-amd64",
 			cores: 2, ramGB: 4, ip: "49.12.0.18", upDays: 94, cpu: 12, mem: 0.38, disk: 0.29, diskGB: 80, rx: 0.6, tx: 1.2,
 			containers: []fakeContainer{run("traefik", "traefik:v3.2", 1, 60), run("vaultwarden", "vaultwarden/server:1.32", 0.1, 30), blog,
-				run("ntfy", "binwiederhier/ntfy:v2", 0.2, 25), run("headscale", "headscale/headscale:0.23", 0.3, 40), run("umami", "ghcr.io/umami-software/umami:postgresql-latest", 0.8, 190), run("umami-db", "postgres:16-alpine", 0.5, 120)}},
+				ntfy, headscale, umami, run("umami-db", "postgres:16-alpine", 0.5, 120)}},
 		{id: "demo-pi-garage", name: "pi-garage", tags: "home, iot", cpuModel: "Cortex-A76 (Raspberry Pi 5)", os: "Debian GNU/Linux 12 (bookworm)", kern: "6.6.51+rpt-rpi-2712",
 			cores: 4, ramGB: 8, ip: "192.168.1.41", upDays: 8, cpu: 23, mem: 0.61, disk: 0.44, diskGB: 120, rx: 0.1, tx: 0.1, temp: 71,
 			containers: []fakeContainer{run("pihole", "pihole/pihole:2024.07", 2, 90), run("esphome", "ghcr.io/esphome/esphome:2024.12", 3, 160),
@@ -103,6 +111,19 @@ func profiles() []*profile {
 			containers: []fakeContainer{run("ollama", "ollama/ollama:0.5", 4, 9800), run("open-webui", "ghcr.io/open-webui/open-webui:main", 1, 700),
 				run("comfyui", "ghcr.io/ai-dock/comfyui:latest", 2, 4100), run("whisper", "onerahmet/openai-whisper-asr-webservice:latest", 0.5, 1200), run("dcgm-exporter", "nvidia/dcgm-exporter:3.3", 0.3, 60)}},
 	}
+}
+
+// isUpdated reports whether a demo container was "pulled and recreated".
+func (d *Demo) isUpdated(system, name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.updated[system+"/"+name]
+}
+
+func (d *Demo) markUpdated(system, name string) {
+	d.mu.Lock()
+	d.updated[system+"/"+name] = true
+	d.mu.Unlock()
 }
 
 // Demo runs fake agents.
@@ -118,11 +139,12 @@ type Demo struct {
 	mu      sync.Mutex
 	ctx     context.Context
 	running map[string]bool
+	updated map[string]bool // system/container recreated from a newer image
 }
 
 // New creates the demo seeder. rl and ls may be nil (no fake logs).
 func New(st *store.Store, in *ingest.Service, rl *relay.Relay, ls *logstore.Store, log *slog.Logger) *Demo {
-	return &Demo{st: st, in: in, relay: rl, ls: ls, log: log, running: map[string]bool{}}
+	return &Demo{st: st, in: in, relay: rl, ls: ls, log: log, running: map[string]bool{}, updated: map[string]bool{}}
 }
 
 // Start seeds the database on first run and starts a fake agent per demo
@@ -144,6 +166,9 @@ func (d *Demo) Start(ctx context.Context) error {
 		if err := d.st.SetKV(ctx, "demo_monitors_seeded", "1"); err != nil {
 			return err
 		}
+	}
+	if err := d.seedStart(ctx); err != nil {
+		return fmt.Errorf("seed demo start page: %w", err)
 	}
 	for _, p := range ps {
 		if _, err := d.st.System(ctx, p.id); err == nil {
@@ -197,7 +222,7 @@ func (d *Demo) seed(ctx context.Context, ps []*profile) error {
 		if err := d.backfill(ctx, p, now); err != nil {
 			return err
 		}
-		if _, err := d.st.SaveContainerMetrics(ctx, p.id, now.UnixMilli(), p.containerSample(now)); err != nil {
+		if _, err := d.st.SaveContainerMetrics(ctx, p.id, now.UnixMilli(), p.containerSample(now, nil)); err != nil {
 			return err
 		}
 		if p.name == "nas-01" {
@@ -297,13 +322,17 @@ func (p *profile) sample(t, now time.Time) protocol.HostMetrics {
 	return m
 }
 
-func (p *profile) containerSample(t time.Time) protocol.ContainerMetrics {
+func (p *profile) containerSample(t time.Time, updated func(system, name string) bool) protocol.ContainerMetrics {
 	out := protocol.ContainerMetrics{}
 	for _, c := range p.containers {
 		st := protocol.ContainerStat{
 			DockerID: fmt.Sprintf("%x", fnv64(p.id+c.name)), Name: c.name, Image: c.image, State: c.state,
 			RestartCount: c.restarts, Created: time.Now().Add(-40 * 24 * time.Hour).Unix(),
-			Labels: map[string]string{"com.docker.compose.project": p.name},
+			Labels: map[string]string{"com.docker.compose.project": p.name}, ImageRef: c.image,
+		}
+		st.ImageID, st.RepoDigests, st.ImageVersion = imageFields(c.image, updated != nil && updated(p.id, c.name))
+		for k, v := range c.labels {
+			st.Labels[k] = v
 		}
 		if c.state == "running" {
 			started := time.Now().Add(-c.startedAgo)
@@ -415,7 +444,7 @@ func (d *Demo) startAgent(p *profile) {
 		for {
 			now := time.Now()
 			d.emit(ctx, p.id, protocol.TypeMetricsHost, p.sample(now, now))
-			d.emit(ctx, p.id, protocol.TypeMetricsContainers, p.containerSample(now))
+			d.emit(ctx, p.id, protocol.TypeMetricsContainers, p.containerSample(now, d.isUpdated))
 			select {
 			case <-ctx.Done():
 				return

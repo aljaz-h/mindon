@@ -35,3 +35,44 @@ func TestSnapshotEmptyContainersIsArray(t *testing.T) {
 		}
 	}
 }
+
+func TestImageUpdatedEvent(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.EnsureLocalSystem(ctx, "local", "x")
+	s := New(st, live.NewBroker(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sample := func(id, version string) {
+		ct := protocol.ContainerStat{DockerID: "d-" + id, Name: "web", Image: "nginx:1.27", State: "running",
+			ImageRef: "nginx:1.27", ImageID: id, ImageVersion: version, RepoDigests: []string{"nginx@sha256:" + id}}
+		env, _ := protocol.New(protocol.TypeMetricsContainers, protocol.ContainerMetrics{Containers: []protocol.ContainerStat{ct}})
+		if err := s.Handle(ctx, "local", env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	updates := func() []store.Event {
+		ev, _ := st.Events(ctx, store.EventFilter{Kind: "container.image_updated"}, 10)
+		return ev
+	}
+	sample("sha256:aaa", "1.27.3")
+	sample("sha256:aaa", "1.27.3")
+	if n := len(updates()); n != 0 {
+		t.Fatalf("%d update events without a change", n)
+	}
+	sample("sha256:bbb", "1.27.4")
+	ev := updates()
+	if len(ev) != 1 || ev[0].Text != "Container web updated: 1.27.3 → 1.27.4" || ev[0].ContainerID == 0 {
+		t.Fatalf("events %+v", ev)
+	}
+	// After a hub restart the first sample is compared with the database.
+	s = New(st, live.NewBroker(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sample("sha256:bbb", "1.27.4")
+	sample("sha256:ccc", "")
+	ev = updates()
+	if len(ev) != 2 || ev[0].Text != "Container web updated to a new nginx:1.27 image" {
+		t.Fatalf("after restart %+v", ev)
+	}
+}

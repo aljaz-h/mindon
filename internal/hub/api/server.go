@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/aljaz-h/mindon/internal/hub/images"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -58,6 +59,7 @@ type Server struct {
 	Box       *secretbox.Box
 	Backups   *backup.Service
 	Updates   *update.Checker
+	Images    *images.Service
 	// Restart stops the hub and starts it again in place; nil when the
 	// process cannot re-execute itself.
 	Restart func()
@@ -120,6 +122,8 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/public/status/{slug}", s.publicStatusBySlug)
 		r.Get("/public/badge/{slug}", s.statusBadge)
 		r.Get("/public/badge/{slug}/{monitor}", s.statusBadge)
+		r.Get("/public/start", s.publicStartPage)
+		r.Get("/public/start-icons/{id}", s.startIcon)
 
 		r.Group(func(r chi.Router) {
 			r.Use(requireAuth)
@@ -166,6 +170,8 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/alert-rules", s.listAlertRules)
 			r.Get("/silences", s.listSilences)
 			r.Get("/updates", s.updates)
+			r.Get("/image-updates", s.listImageUpdates)
+			r.Get("/start", s.getStart)
 			r.Group(func(r chi.Router) {
 				r.Use(requireRole("admin", "editor"))
 				r.Post("/monitors", s.saveMonitor)
@@ -190,6 +196,17 @@ func (s *Server) Handler() http.Handler {
 				r.Delete("/alert-rules/{id}", s.deleteAlertRule)
 				r.Post("/silences", s.addSilence)
 				r.Delete("/silences/{id}", s.endSilence)
+				r.Post("/image-updates/check", s.checkImageUpdates)
+				r.Post("/start/groups", s.saveStartGroup)
+				r.Put("/start/groups/{id}", s.saveStartGroup)
+				r.Delete("/start/groups/{id}", s.deleteStartGroup)
+				r.Post("/start/tiles", s.saveStartTile)
+				r.Put("/start/tiles/{id}", s.saveStartTile)
+				r.Delete("/start/tiles/{id}", s.deleteStartTile)
+				r.Put("/start/layout", s.putStartLayout)
+				r.Get("/start/suggestions", s.startSuggestions)
+				r.Post("/start/icons", s.uploadStartIcon)
+				r.Post("/start/icons/fetch", s.fetchStartIcon)
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(requireRole("admin"))
@@ -210,6 +227,13 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/backups/run", s.runBackup)
 				r.With(requireSession).Post("/backups/restore", s.restoreBackup)
 				r.With(requireSession).Post("/hub/restart", s.restartHub)
+				r.Put("/start/settings", s.putStartSettings)
+				r.Get("/image-updates/settings", s.getImageUpdateSettings)
+				r.Put("/image-updates/settings", s.putImageUpdateSettings)
+				r.Get("/registries", s.listRegistries)
+				r.Post("/registries", s.saveRegistry)
+				r.Put("/registries/{id}", s.saveRegistry)
+				r.Delete("/registries/{id}", s.deleteRegistry)
 			})
 			r.With(requireRole("admin", "editor")).Patch("/systems/{id}", s.updateSystem)
 			r.With(requireRole("admin")).Delete("/systems/{id}", s.deleteSystem)

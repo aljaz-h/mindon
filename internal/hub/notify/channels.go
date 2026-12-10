@@ -108,7 +108,7 @@ func (c Config) Validate(typ string) error {
 
 // Message is what gets sent.
 type Message struct {
-	Kind    string    `json:"kind"`  // down, warn, up, test, log_alert
+	Kind    string    `json:"kind"`  // down, warn, up, test, log_alert, update
 	Title   string    `json:"title"` // "api.example.com is down"
 	Body    string    `json:"message"`
 	Monitor string    `json:"monitor,omitempty"`
@@ -130,6 +130,8 @@ func (m Message) emoji() string {
 		return "🟢"
 	case "log_alert", "warn":
 		return "🟠"
+	case "update":
+		return "📦"
 	}
 	return "🔔"
 }
@@ -179,7 +181,7 @@ func Send(ctx context.Context, hc *http.Client, typ string, c Config, m Message)
 		if server == "" {
 			server = "https://ntfy.sh"
 		}
-		h := http.Header{"Title": {m.Title}, "Tags": {map[string]string{"down": "rotating_light", "up": "white_check_mark", "log_alert": "warning"}[m.Kind]}}
+		h := http.Header{"Title": {m.Title}, "Tags": {map[string]string{"down": "rotating_light", "up": "white_check_mark", "log_alert": "warning", "update": "package"}[m.Kind]}}
 		if c.Priority > 0 {
 			h.Set("Priority", strconv.Itoa(c.Priority))
 		} else if m.Kind == "down" {

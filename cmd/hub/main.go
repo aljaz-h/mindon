@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/aljaz-h/mindon/internal/hub/images"
 	"log/slog"
 	"net/http"
 	"os"
@@ -130,6 +131,9 @@ func run() error {
 	go srv.Backups.Run(ctx)
 	srv.Updates = update.New(version.Version, cfg.UpdateCheck && !cfg.Demo, log)
 	go srv.Updates.Run(ctx)
+	srv.Images = images.New(st, box, broker, notifier, log)
+	srv.Images.BaseURL = srv.BaseURL
+	srv.Images.Disabled = !cfg.ImageUpdates
 	restart := make(chan struct{}, 1)
 	srv.Restart = func() {
 		select {
@@ -161,8 +165,18 @@ func run() error {
 			return err
 		}
 		srv.Demo = d
+		// Image checks ask a fake registry; run one once the fake agents reported.
+		srv.Images.Lookup = demo.Registry{}
+		go func() {
+			select {
+			case <-ctx.Done():
+			case <-time.After(15 * time.Second):
+				srv.Images.CheckNow()
+			}
+		}()
 		log.Info("demo mode", "email", demo.AdminEmail, "password", demo.AdminPassword)
 	}
+	go srv.Images.Run(ctx)
 	go func() {
 		if err := eng.Run(ctx); err != nil {
 			log.Error("monitors", "err", err)
@@ -282,6 +296,9 @@ func maintenance(ctx context.Context, st *store.Store, lg *logs.Service, ret sto
 			}
 			if err := st.PruneIncidents(ctx, time.Now().Add(-incidentRetention).UnixMilli()); err != nil && ctx.Err() == nil {
 				log.Warn("prune incidents", "err", err)
+			}
+			if _, err := st.PruneStartIcons(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("prune start page icons", "err", err)
 			}
 		}
 	}

@@ -28,6 +28,13 @@ type Container struct {
 	LastSeenAt   int64             `json:"lastSeenAt"`
 	// LogStorage is "inherit" (follow the server), "on" or "off".
 	LogStorage string `json:"logStorage"`
+	// Image details from agents 0.6+: the reference the container was
+	// created with, the local image ID, its registry digests and version.
+	ImageRef       string   `json:"imageRef"`
+	ImageID        string   `json:"imageId"`
+	RepoDigests    []string `json:"repoDigests"`
+	ImageVersion   string   `json:"imageVersion"`
+	UpdateNotified string   `json:"-"`
 }
 
 // StateRemoved marks containers that no longer exist on their host. Their
@@ -40,11 +47,18 @@ const StateRemoved = "removed"
 func (s *Store) SaveContainerMetrics(ctx context.Context, systemID string, ts int64, cm protocol.ContainerMetrics) (map[string]int64, error) {
 	ids := make(map[string]int64, len(cm.Containers))
 	err := s.Tx(ctx, func(tx *sql.Tx) error {
-		up, err := tx.PrepareContext(ctx, `INSERT INTO containers (system_id, docker_id, name, image, state, status, health, restart_count, created, started_at, labels_json, ports_json, last_seen_at, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		// Image columns keep their old values when a sample lacks them (an
+		// older agent, or an inspect that failed this time).
+		up, err := tx.PrepareContext(ctx, `INSERT INTO containers (system_id, docker_id, name, image, state, status, health, restart_count, created, started_at, labels_json, ports_json, last_seen_at, created_at,
+			  image_ref, image_id, repo_digests_json, image_version)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(system_id, name) DO UPDATE SET docker_id = excluded.docker_id, image = excluded.image, state = excluded.state,
 			  status = excluded.status, health = excluded.health, restart_count = excluded.restart_count, created = excluded.created,
-			  started_at = excluded.started_at, labels_json = excluded.labels_json, ports_json = excluded.ports_json, last_seen_at = excluded.last_seen_at
+			  started_at = excluded.started_at, labels_json = excluded.labels_json, ports_json = excluded.ports_json, last_seen_at = excluded.last_seen_at,
+			  image_ref = CASE WHEN excluded.image_ref != '' THEN excluded.image_ref ELSE containers.image_ref END,
+			  image_id = CASE WHEN excluded.image_id != '' THEN excluded.image_id ELSE containers.image_id END,
+			  repo_digests_json = CASE WHEN excluded.image_id != '' THEN excluded.repo_digests_json ELSE containers.repo_digests_json END,
+			  image_version = CASE WHEN excluded.image_id != '' THEN excluded.image_version ELSE containers.image_version END
 			RETURNING id`)
 		if err != nil {
 			return err
@@ -58,9 +72,10 @@ func (s *Store) SaveContainerMetrics(ctx context.Context, systemID string, ts in
 		for _, c := range cm.Containers {
 			labels, _ := json.Marshal(nonNilMap(c.Labels))
 			ports, _ := json.Marshal(nonNilSlice(c.Ports))
+			digests, _ := json.Marshal(nonNilSlice(c.RepoDigests))
 			var id int64
 			if err := up.QueryRowContext(ctx, systemID, c.DockerID, c.Name, c.Image, c.State, c.Status, c.Health, c.RestartCount,
-				c.Created, c.StartedAt, string(labels), string(ports), ts, ts).Scan(&id); err != nil {
+				c.Created, c.StartedAt, string(labels), string(ports), ts, ts, c.ImageRef, c.ImageID, string(digests), c.ImageVersion).Scan(&id); err != nil {
 				return fmt.Errorf("upsert container %s: %w", c.Name, err)
 			}
 			ids[c.Name] = id
@@ -116,18 +131,21 @@ func (s *Store) Containers(ctx context.Context, systemID string) ([]Container, e
 	return out, rows.Err()
 }
 
-const containerCols = `id, system_id, docker_id, name, image, state, status, health, restart_count, created, started_at, labels_json, ports_json, last_seen_at, log_storage`
+const containerCols = `id, system_id, docker_id, name, image, state, status, health, restart_count, created, started_at, labels_json, ports_json, last_seen_at, log_storage,
+	image_ref, image_id, repo_digests_json, image_version, update_notified`
 
 func scanContainer(row interface{ Scan(...any) error }) (Container, error) {
 	var c Container
-	var labels, ports string
+	var labels, ports, digests string
 	err := row.Scan(&c.ID, &c.SystemID, &c.DockerID, &c.Name, &c.Image, &c.State, &c.Status, &c.Health, &c.RestartCount,
-		&c.Created, &c.StartedAt, &labels, &ports, &c.LastSeenAt, &c.LogStorage)
+		&c.Created, &c.StartedAt, &labels, &ports, &c.LastSeenAt, &c.LogStorage,
+		&c.ImageRef, &c.ImageID, &digests, &c.ImageVersion, &c.UpdateNotified)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
 	_ = json.Unmarshal([]byte(labels), &c.Labels)
 	_ = json.Unmarshal([]byte(ports), &c.Ports)
+	_ = json.Unmarshal([]byte(digests), &c.RepoDigests)
 	return c, err
 }
 

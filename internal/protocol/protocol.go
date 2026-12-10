@@ -155,13 +155,22 @@ type ContainerStat struct {
 	StartedAt    int64             `json:"startedAt"` // unix seconds, 0 if never
 	Labels       map[string]string `json:"labels,omitempty"`
 	Ports        []string          `json:"ports,omitempty"`
-	CPU          float64           `json:"cpu"` // percent of one host (0-100 * cores normalised to 0-100)
-	Mem          uint64            `json:"mem"`
-	MemLimit     uint64            `json:"memLimit"`
-	NetRx        float64           `json:"netRx"` // bytes/s
-	NetTx        float64           `json:"netTx"`
-	BlkRead      float64           `json:"blkRead"` // bytes/s
-	BlkWrite     float64           `json:"blkWrite"`
+	// ImageRef is the reference the container was created with (nginx:1.27);
+	// Image is what Docker lists, which can be a bare image ID.
+	ImageRef string `json:"imageRef,omitempty"`
+	ImageID  string `json:"imageId,omitempty"`
+	// RepoDigests are the registry digests of the local image
+	// (nginx@sha256:…), empty for images built locally.
+	RepoDigests []string `json:"repoDigests,omitempty"`
+	// ImageVersion is the image's org.opencontainers.image.version label.
+	ImageVersion string  `json:"imageVersion,omitempty"`
+	CPU          float64 `json:"cpu"` // percent of one host (0-100 * cores normalised to 0-100)
+	Mem          uint64  `json:"mem"`
+	MemLimit     uint64  `json:"memLimit"`
+	NetRx        float64 `json:"netRx"` // bytes/s
+	NetTx        float64 `json:"netTx"`
+	BlkRead      float64 `json:"blkRead"` // bytes/s
+	BlkWrite     float64 `json:"blkWrite"`
 }
 
 // DockerEvent is a container lifecycle event.

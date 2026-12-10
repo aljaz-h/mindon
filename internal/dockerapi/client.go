@@ -82,6 +82,7 @@ type Container struct {
 	ID      string            `json:"Id"`
 	Names   []string          `json:"Names"`
 	Image   string            `json:"Image"`
+	ImageID string            `json:"ImageID"`
 	State   string            `json:"State"`
 	Status  string            `json:"Status"`
 	Created int64             `json:"Created"`
@@ -142,6 +143,22 @@ func (i Inspect) StartedAtUnix() int64 {
 func (c *Client) Inspect(ctx context.Context, id string) (Inspect, error) {
 	var out Inspect
 	return out, c.getJSON(ctx, "/containers/"+url.PathEscape(id)+"/json", &out)
+}
+
+// ImageInfo is a subset of GET /images/{id}/json.
+type ImageInfo struct {
+	ID          string   `json:"Id"`
+	RepoTags    []string `json:"RepoTags"`
+	RepoDigests []string `json:"RepoDigests"`
+	Config      struct {
+		Labels map[string]string `json:"Labels"`
+	} `json:"Config"`
+}
+
+// ImageInspect returns details of a local image.
+func (c *Client) ImageInspect(ctx context.Context, id string) (ImageInfo, error) {
+	var out ImageInfo
+	return out, c.getJSON(ctx, "/images/"+url.PathEscape(id)+"/json", &out)
 }
 
 // Stats is a subset of GET /containers/{id}/stats.

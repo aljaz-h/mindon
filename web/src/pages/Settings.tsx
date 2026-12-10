@@ -7,13 +7,14 @@ import { PageHeader } from "../components/PageHeader";
 import { AboutCard, AgentsCard } from "../components/settings/About";
 import { AccountCard, ApiKeysCard, TwoFactorCard } from "../components/settings/Account";
 import { BackupsCard } from "../components/settings/Backups";
+import { ImageUpdateSettingsCard, RegistriesCard } from "../components/settings/Updates";
 import { UsersCard } from "../components/settings/Users";
 import { Card, CardHeader, Kbd } from "../components/ui";
 import { t, type MessageKey } from "../i18n";
 
-export const settingsTabs = ["account", "users", "notifications", "logs", "backups", "agents", "api", "audit", "about"] as const;
+export const settingsTabs = ["account", "users", "notifications", "logs", "updates", "backups", "agents", "api", "audit", "about"] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
-const adminOnly: SettingsTab[] = ["users", "backups", "audit"];
+const adminOnly: SettingsTab[] = ["users", "updates", "backups", "audit"];
 
 function Shortcuts() {
   const rows: [string[], string][] = [
@@ -96,6 +97,12 @@ export function SettingsPage({ tab }: { tab: SettingsTab }) {
           <>
             <LogStorageCard />
             <LogAlertsCard />
+          </>
+        )}
+        {active === "updates" && (
+          <>
+            <ImageUpdateSettingsCard />
+            <RegistriesCard />
           </>
         )}
         {active === "backups" && <BackupsCard />}

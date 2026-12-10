@@ -72,6 +72,7 @@ type facts struct {
 	checkErrors   []string
 	logErrors     map[string]string // container -> last error line
 	stopped       map[string]bool   // container state is exited now
+	updated       map[string]string // container -> "image updated" event text
 	sysNames      map[string]string
 }
 
@@ -90,7 +91,7 @@ func (c *Correlator) Run(ctx context.Context, inc store.Incident) (Result, error
 	systems, containers, monitors := c.scope(ctx, inc, alerts)
 	f := &facts{window: [2]int64{from, to}, oom: map[string]int64{}, exitCodes: map[string]int{}, restartedLate: map[string]bool{},
 		memPeak: map[string]float64{}, memLimit: map[string]float64{}, hostMemPeak: map[string]float64{}, diskPeak: map[string]float64{},
-		hostOffline: map[string]bool{}, logErrors: map[string]string{}, stopped: map[string]bool{}, sysNames: map[string]string{}}
+		hostOffline: map[string]bool{}, logErrors: map[string]string{}, stopped: map[string]bool{}, updated: map[string]string{}, sysNames: map[string]string{}}
 	for _, id := range systems {
 		f.sysNames[id] = id
 		if sys, err := c.st.System(ctx, id); err == nil && sys.Name != "" {
@@ -329,6 +330,8 @@ func (c *Correlator) dockerEvents(ctx context.Context, systems []string, contain
 				}
 			case "container.start", "container.restart":
 				lastStart[name] = e.TS
+			case "container.image_updated":
+				f.updated[name] = e.Text
 			}
 			out = append(out, store.IncidentEvent{TS: e.TS, Source: "container", Kind: "c." + e.Kind, Text: e.Text,
 				Ref: ref("containerId", e.ContainerID)})

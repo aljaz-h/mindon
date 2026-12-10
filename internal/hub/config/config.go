@@ -35,6 +35,8 @@ type Config struct {
 	OIDC           OIDC
 	// UpdateCheck asks GitHub once a day whether a newer release exists.
 	UpdateCheck bool
+	// ImageUpdates asks container registries for newer images on a schedule.
+	ImageUpdates bool
 	// MetricsPublic serves /metrics without an API key.
 	MetricsPublic bool
 	// SetupCode, if set, replaces the random code that guards creating the
@@ -76,6 +78,7 @@ func Load(args []string) (Config, error) {
 		DisableActions: envBool("MINDON_DISABLE_ACTIONS", false),
 		Retention:      store.DefaultRetention,
 		UpdateCheck:    envBool("MINDON_UPDATE_CHECK", true),
+		ImageUpdates:   envBool("MINDON_IMAGE_UPDATES", true),
 		MetricsPublic:  envBool("MINDON_METRICS_PUBLIC", false),
 		SetupCode:      env("MINDON_SETUP_CODE", ""),
 		TrustedProxies: env("MINDON_TRUSTED_PROXIES", ""),

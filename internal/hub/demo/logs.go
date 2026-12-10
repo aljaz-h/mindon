@@ -67,7 +67,14 @@ func (l *link) Send(ctx context.Context, env protocol.Envelope) error {
 		}
 		go func() {
 			time.Sleep(600 * time.Millisecond)
-			reply(protocol.TypeActionResult, protocol.ActionResult{ID: req.ID, OK: true, Message: "Demo mode: nothing was changed"})
+			msg := "Demo mode: nothing was changed"
+			if c, ok := l.container(req.DockerID); ok && req.Action == protocol.ActionPullRecreate {
+				// Pretend the newer image was pulled: the next sample reports its digest.
+				l.d.markUpdated(l.p.id, c.name)
+				l.d.emit(l.d.ctx, l.p.id, protocol.TypeMetricsContainers, l.p.containerSample(time.Now(), l.d.isUpdated))
+				msg = "Demo mode: pretended to pull the newer image and recreate " + c.name
+			}
+			reply(protocol.TypeActionResult, protocol.ActionResult{ID: req.ID, OK: true, Message: msg})
 		}()
 	case protocol.TypeExecStart:
 		var req protocol.ExecStart

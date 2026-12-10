@@ -1,10 +1,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { clsx } from "clsx";
-import { Activity, ArrowUpCircle, Box, Globe, LayoutGrid, Menu, Search, Server, Settings, Terminal, TriangleAlert, X } from "lucide-react";
+import { Activity, ArrowUpCircle, Box, Globe, House, LayoutGrid, Menu, Package, Search, Server, Settings, Terminal, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { t } from "../i18n";
-import { useOverview, useUpdates } from "../lib/queries";
+import { useImageUpdates, useOverview, useUpdates } from "../lib/queries";
 import { canManage, useMe } from "./auth";
 import { usePalette } from "./CommandPalette";
 import { Logo, LogoMark } from "./Logo";
@@ -14,17 +14,21 @@ interface NavItem {
   label: string;
   icon: ReactNode;
   badge?: number;
+  /** Red for problems (default), amber for things to do. */
+  badgeTone?: "bad" | "warn";
 }
 
-function navItems(openIncidents: number): NavItem[] {
+function navItems(openIncidents: number, imageUpdates: number): NavItem[] {
   return [
     { to: "/", label: t("nav.overview"), icon: <LayoutGrid size={19} /> },
+    { to: "/start", label: t("nav.start"), icon: <House size={19} /> },
     { to: "/servers", label: t("nav.servers"), icon: <Server size={19} /> },
     { to: "/containers", label: t("nav.containers"), icon: <Box size={19} /> },
     { to: "/logs", label: t("nav.logs"), icon: <Terminal size={19} /> },
     { to: "/monitors", label: t("nav.monitors"), icon: <Activity size={19} /> },
     { to: "/incidents", label: t("nav.incidents"), icon: <TriangleAlert size={19} />, badge: openIncidents },
     { to: "/status-pages", label: t("nav.statusPages"), icon: <Globe size={19} /> },
+    { to: "/updates", label: t("nav.updates"), icon: <Package size={19} />, badge: imageUpdates, badgeTone: "warn" },
   ];
 }
 
@@ -50,9 +54,10 @@ function NavLink({ item, mode, onNavigate }: { item: NavItem; mode: Mode; onNavi
       <span className={clsx("flex-1", iconOnly ? "sr-only" : mode === "rail" ? "hidden lg:inline" : "")}>{item.label}</span>
       {!!item.badge && (
         <span
-          aria-label={t("nav.ongoing", { count: item.badge })}
+          aria-label={item.badgeTone === "warn" ? t("nav.imageUpdates", { count: item.badge }) : t("nav.ongoing", { count: item.badge })}
           className={clsx(
-            "min-w-5 rounded-full bg-bad px-1.5 text-center text-[12px] font-semibold leading-5 text-bg",
+            item.badgeTone === "warn" ? "bg-warn" : "bg-bad",
+            "min-w-5 rounded-full px-1.5 text-center text-[12px] font-semibold leading-5 text-bg",
             mode === "full" ? "" : iconOnly ? "absolute right-1 top-1" : "absolute right-1 top-1 lg:static",
           )}
         >
@@ -83,6 +88,11 @@ function UpdateNotice({ mode }: { mode: Mode }) {
   );
 }
 
+function useUpdateCount() {
+  const q = useImageUpdates();
+  return q.data?.items.filter((u) => u.status === "update").length ?? 0;
+}
+
 function useOpenIncidents() {
   const overview = useOverview();
   return overview.data?.incidents?.length ?? 0;
@@ -92,6 +102,7 @@ function useOpenIncidents() {
  * Below md it is replaced by MobileBar. */
 export function Sidebar({ compact = false }: { compact?: boolean }) {
   const open = useOpenIncidents();
+  const updates = useUpdateCount();
   const mode: Mode = compact ? "icons" : "rail";
   return (
     <aside className={clsx("sticky top-0 hidden h-screen w-[72px] shrink-0 flex-col border-r border-border bg-sidebar px-3 py-6 md:flex", !compact && "lg:w-[290px] lg:px-5")}>
@@ -104,7 +115,7 @@ export function Sidebar({ compact = false }: { compact?: boolean }) {
         </span>
       </Link>
       <nav aria-label={t("nav.main")} className="flex flex-col gap-1">
-        {navItems(open).map((it) => (
+        {navItems(open, updates).map((it) => (
           <NavLink key={it.to} item={it} mode={mode} />
         ))}
       </nav>
@@ -121,6 +132,7 @@ export function Sidebar({ compact = false }: { compact?: boolean }) {
 export function MobileBar() {
   const [open, setOpen] = useState(false);
   const incidents = useOpenIncidents();
+  const updates = useUpdateCount();
   const palette = usePalette();
   const path = useRouterState({ select: (s) => s.location.pathname });
   useEffect(() => setOpen(false), [path]);
@@ -146,7 +158,7 @@ export function MobileBar() {
               </Dialog.Close>
             </div>
             <nav aria-label={t("nav.main")} className="flex flex-col gap-1">
-              {navItems(incidents).map((it) => (
+              {navItems(incidents, updates).map((it) => (
                 <NavLink key={it.to} item={it} mode="full" onNavigate={close} />
               ))}
             </nav>

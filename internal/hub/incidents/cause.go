@@ -39,6 +39,10 @@ func likelyCause(f *facts, containers []containerRef, systems []string) Cause {
 		}
 		ev := []string{fmt.Sprintf("exit code %d", code), "not restarted"}
 		detail := ct.Name + " stopped with an error and nothing restarted it."
+		if u := f.updated[ct.Name]; u != "" {
+			ev = append(ev, "shortly before: "+strings.TrimPrefix(u, "Container "))
+			detail += " It was updated just before, so the new image is the first suspect."
+		}
 		if l := f.logErrors[ct.Name]; l != "" {
 			ev = append(ev, "last error: "+oneLine(l, 120))
 			detail += " Its last error is in the logs below."
@@ -54,6 +58,13 @@ func likelyCause(f *facts, containers []containerRef, systems []string) Cause {
 		case strings.Contains(l, "no such host") || strings.Contains(l, "server misbehaving") || strings.Contains(l, "dns") || strings.Contains(l, "lookup "):
 			return Cause{Title: "DNS lookup failed", Detail: "The name doesn't resolve: check the DNS record and the resolver the hub uses.",
 				Evidence: []string{"check error: " + oneLine(msg, 140)}}
+		}
+	}
+	for _, ct := range containers {
+		if u := f.updated[ct.Name]; u != "" {
+			return Cause{Title: "Container " + ct.Name + " was just updated",
+				Detail:   "The trouble started right after " + ct.Name + " began running a new image. Check its release notes, or go back by pinning the previous version tag.",
+				Evidence: []string{strings.TrimPrefix(u, "Container ")}}
 		}
 	}
 	return Cause{}

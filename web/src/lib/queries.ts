@@ -3,6 +3,11 @@ import { api } from "./api";
 import type {
   ApiKey,
   BackupRun,
+  ImageUpdates,
+  ImageUpdateSettings,
+  Registry,
+  StartPage,
+  TileSuggestion,
   BackupSettings,
   UpdateInfo,
   User,
@@ -63,6 +68,11 @@ export const keys = {
   incidents: (status: string) => ["incidents", status] as const,
   incident: (id: number) => ["incident", id] as const,
   rules: ["rules"] as const,
+  imageUpdates: ["imageUpdates"] as const,
+  imageUpdateSettings: ["imageUpdateSettings"] as const,
+  registries: ["registries"] as const,
+  start: ["start"] as const,
+  startSuggestions: ["startSuggestions"] as const,
   silences: ["silences"] as const,
 };
 
@@ -145,3 +155,15 @@ export function useBackups(enabled = true) {
 export function useUpdates() {
   return useQuery({ queryKey: keys.updates, queryFn: () => api<UpdateInfo>("/api/updates"), staleTime: 60 * 60 * 1000, refetchInterval: 60 * 60 * 1000 });
 }
+
+/** Every container's image update status. Checks run on the hub every few
+ * hours; live messages refresh this when a check ends. */
+export const useImageUpdates = () =>
+  useQuery({ queryKey: keys.imageUpdates, queryFn: () => api<ImageUpdates>("/api/image-updates"), refetchInterval: 5 * 60_000 });
+export const useImageUpdateSettings = (enabled = true) =>
+  useQuery({ queryKey: keys.imageUpdateSettings, queryFn: () => api<ImageUpdateSettings>("/api/image-updates/settings"), enabled });
+export const useRegistries = (enabled = true) => useQuery({ queryKey: keys.registries, queryFn: () => api<Registry[]>("/api/registries"), enabled });
+
+export const useStart = () => useQuery({ queryKey: keys.start, queryFn: () => api<StartPage>("/api/start") });
+export const useStartSuggestions = (enabled: boolean) =>
+  useQuery({ queryKey: keys.startSuggestions, queryFn: () => api<TileSuggestion[]>("/api/start/suggestions"), enabled });

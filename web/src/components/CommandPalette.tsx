@@ -10,8 +10,10 @@ import {
   Download,
   Globe,
   KeyRound,
+  House,
   LayoutGrid,
   LogOut,
+  Package,
   Pause,
   Play,
   Plus,
@@ -26,7 +28,7 @@ import {
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { api } from "../lib/api";
-import { useContainers, useMonitors, useOverview } from "../lib/queries";
+import { useContainers, useMonitors, useOverview, useStart } from "../lib/queries";
 import { useAddServer } from "./AddServer";
 import { canEdit, canManage, useMe, useSetupStatus } from "./auth";
 import { NewApiKeyDialog } from "./settings/Account";
@@ -106,6 +108,7 @@ function Palette({ onClose, openDialog, notify }: { onClose: () => void; openDia
   const overview = useOverview();
   const containers = useContainers();
   const monitors = useMonitors();
+  const start = useStart();
   const addServer = useAddServer();
   const me = useMe();
   const admin = canManage(me.data);
@@ -174,6 +177,14 @@ function Palette({ onClose, openDialog, notify }: { onClose: () => void; openDia
           >
             <KeyRound size={16} /> {t("palette.newApiKey")}
           </Command.Item>
+          {editor && (
+            <Command.Item
+              className={itemClass}
+              onSelect={() => run(t("palette.checkImages"), () => api("/api/image-updates/check", { method: "POST" }), [["imageUpdates"]])}
+            >
+              <Package size={16} /> {t("palette.checkImages")}
+            </Command.Item>
+          )}
           {admin && (
             <Command.Item className={itemClass} onSelect={() => run(t("palette.backupNow"), () => api("/api/backups/run", { method: "POST" }), [["backups"]])}>
               <DatabaseBackup size={16} /> {t("palette.backupNow")}
@@ -233,11 +244,17 @@ function Palette({ onClose, openDialog, notify }: { onClose: () => void; openDia
           <Command.Item className={itemClass} onSelect={() => go("/status-pages")}>
             <Globe size={16} /> {t("nav.statusPages")}
           </Command.Item>
+          <Command.Item className={itemClass} onSelect={() => go("/start")}>
+            <House size={16} /> {t("nav.start")}
+          </Command.Item>
+          <Command.Item value="updates image updates" className={itemClass} onSelect={() => go("/updates")}>
+            <Package size={16} /> {t("nav.updates")}
+          </Command.Item>
           <Command.Item className={itemClass} onSelect={() => go("/settings")}>
             <Settings size={16} /> {t("nav.settings")}
           </Command.Item>
-          {(["users", "notifications", "backups", "api", "about"] as const)
-            .filter((x) => admin || (x !== "users" && x !== "backups"))
+          {(["users", "notifications", "updates", "backups", "api", "about"] as const)
+            .filter((x) => admin || (x !== "users" && x !== "backups" && x !== "updates"))
             .map((x) => (
               <Command.Item key={x} value={`settings ${x} ${t(`settings.tab.${x}`)}`} className={itemClass} onSelect={() => go("/settings", undefined, { tab: x })}>
                 <Settings size={16} /> {t("nav.settings")} · {t(`settings.tab.${x}`)}
@@ -250,6 +267,24 @@ function Palette({ onClose, openDialog, notify }: { onClose: () => void; openDia
               <Command.Item key={i.id} value={`incident ${i.id} ${i.title} ${i.likelyCause}`} className={itemClass} onSelect={() => go("/incidents/$id", { id: String(i.id) })}>
                 <TriangleAlert size={16} className="text-bad" /> {i.title}
                 <span className="ml-auto text-xs">{i.status}</span>
+              </Command.Item>
+            ))}
+          </Command.Group>
+        )}
+        {start.data && start.data.tiles.length > 0 && (
+          <Command.Group heading={t("palette.services")} className={groupClass}>
+            {start.data.tiles.map((x) => (
+              <Command.Item
+                key={`tile-${x.id}`}
+                value={`service ${x.name} ${x.url} ${x.description}`}
+                className={itemClass}
+                onSelect={() => {
+                  onClose();
+                  window.open(x.url, "_blank", "noopener,noreferrer");
+                }}
+              >
+                <House size={16} /> {x.name}
+                <span className="ml-auto max-w-[50%] truncate text-xs">{x.url}</span>
               </Command.Item>
             ))}
           </Command.Group>

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.0 (2026-12-10): Phase 6, image updates and a start page
+
+### Added
+- **Image updates.** Agents now report each container's image reference, image digest and version label. Every 6 hours (Settings → Updates: 1–168 hours, or off; "Check now" on the Updates page and in ⌘K) the hub asks each registry what the tag points to now, with one `HEAD` request per image, at most 2 at a time per registry. That's free on Docker Hub's pull limit.
+  - "Update" badges on containers and start page tiles, a sidebar count, and an **Updates** page with versions (`1.124.0 → 1.124.2`) when the image is labelled.
+  - **One notification per new image per container**, grouped per check run, never repeated on re-check.
+  - **One-click update** through pull and recreate (admins, container actions on). The container's timeline gets "Container web updated: 1.27.3 → 1.27.4", and the incident correlator shows it; "Container X was just updated" is a likely cause when nothing more specific is found.
+  - Docker Hub, GHCR, Quay, GitLab, self-hosted registries (token or basic auth), with **private registry credentials** in Settings → Updates, encrypted with the hub secret.
+  - Pinned and locally built images are listed as "can't check". The label `mindon.updates=false` skips a container. `MINDON_IMAGE_UPDATES=false` turns the feature off.
+- **Start page.** Groups of tiles for the services you run: name, link, description and icon.
+  - Each tile links to a container and a monitor, and shows up or down, response time, CPU and memory, an update badge, and red while it's part of an open incident.
+  - **Suggestions** from Traefik and Caddy labels, Homepage's `homepage.*` labels and published ports, added with one click and already linked.
+  - **Icons that work offline:** 120 bundled app icons (Simple Icons, CC0) with search, the site's own icon fetched once by the hub, an upload, or a coloured letter.
+  - Editors edit and viewers view. ⌘K finds services.
+  - An optional **public view** at `/home` or on its own host name shows the tiles marked public, with up or down only.
+- Demo mode has outdated images to update, a ready start page, and Traefik and Homepage labels for suggestions.
+
+### Changed
+- The blocklist for cloud metadata and link-local addresses is now shared (`netguard`) by monitors, registry checks and favicon fetches.
+- Monitor suggestions and start page suggestions use one function to find a container's URL.
+
 ## 0.5.1 (2026-12-10): automatic releases
 
 ### Security

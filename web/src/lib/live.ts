@@ -9,6 +9,7 @@ import type {
   ContainerRow,
   HostMetrics,
   HostSeries,
+  ImageUpdates,
   LiveContainer,
   MindonEvent,
   Monitor,
@@ -216,6 +217,17 @@ export function applyToCache(qc: QueryClient, msg: LiveMessage) {
       }
       if (ev.containerId && ev.kind === "logs.alert") qc.invalidateQueries({ queryKey: keys.container(ev.containerId) });
       if (ev.source === "monitor") qc.invalidateQueries({ queryKey: keys.notifications });
+      if (ev.kind === "container.image_updated") qc.invalidateQueries({ queryKey: keys.imageUpdates });
+      break;
+    }
+    case "updates.changed": {
+      qc.setQueryData<ImageUpdates>(keys.imageUpdates, (u) => u && { ...u, ...(msg.payload as { running: boolean; lastRun: number }) });
+      if (!(msg.payload as { running: boolean }).running) qc.invalidateQueries({ queryKey: keys.imageUpdates });
+      break;
+    }
+    case "start.changed": {
+      qc.invalidateQueries({ queryKey: keys.start });
+      qc.invalidateQueries({ queryKey: keys.startSuggestions });
       break;
     }
     case "incident.update": {
