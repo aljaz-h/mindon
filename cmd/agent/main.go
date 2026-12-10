@@ -1,0 +1,63 @@
+// Command mindon-agent reports a machine's metrics to a Mindon hub. It dials
+// out to the hub, so nothing on this machine has to be exposed.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+
+	"github.com/aljaz-h/mindon/internal/agent"
+	"github.com/aljaz-h/mindon/internal/version"
+)
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() {
+	insecureDefault, _ := strconv.ParseBool(os.Getenv("INSECURE"))
+	hub := flag.String("hub", env("HUB_URL", ""), "hub URL, e.g. https://mindon.example.com (env HUB_URL)")
+	token := flag.String("token", env("TOKEN", ""), "one-time enrollment token (env TOKEN)")
+	keyFile := flag.String("key-file", env("KEY_FILE", "/var/lib/mindon-agent/key"), "where the agent key is stored (env KEY_FILE)")
+	socket := flag.String("docker-socket", env("DOCKER_SOCKET", "/var/run/docker.sock"), "Docker or Podman socket (env DOCKER_SOCKET)")
+	insecure := flag.Bool("insecure", insecureDefault, "allow a hub without HTTPS (env INSECURE)")
+	logLevel := flag.String("log-level", env("LOG_LEVEL", "info"), "debug, info, warn or error")
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Println("mindon-agent", version.Version)
+		return
+	}
+	var lvl slog.Level
+	_ = lvl.UnmarshalText([]byte(*logLevel))
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
+
+	if *hub == "" {
+		fmt.Fprintln(os.Stderr, "mindon-agent: set HUB_URL (or --hub); copy the command from \"Add server\" in Mindon")
+		os.Exit(2)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	col := agent.NewCollector(*socket, log)
+	if !col.HasDocker() {
+		log.Info("no Docker socket found: reporting host metrics only", "socket", *socket)
+	}
+	c := &agent.Client{HubURL: *hub, Token: *token, KeyFile: *keyFile, Insecure: *insecure, Collector: col, Log: log}
+	log.Info("mindon agent starting", "version", version.Version, "hub", *hub)
+	if err := c.Run(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "mindon-agent:", err)
+		os.Exit(1)
+	}
+}

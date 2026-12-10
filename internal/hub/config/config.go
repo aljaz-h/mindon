@@ -1,0 +1,141 @@
+// Package config reads the hub's settings from flags and environment.
+// Every setting has a default so the hub runs with no configuration at all.
+package config
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/aljaz-h/mindon/internal/hub/store"
+)
+
+// Config is the hub configuration.
+type Config struct {
+	Addr         string
+	DataDir      string
+	PublicURL    string // used in install snippets; derived from the request when empty
+	DockerSocket string
+	LocalAgent   bool
+	LocalName    string
+	Demo         bool
+	LogLevel     string
+	Retention    store.Retention
+	Secret       []byte
+}
+
+// Load parses flags (args without the program name) and MINDON_* variables.
+// Flags win over environment variables.
+func Load(args []string) (Config, error) {
+	c := Config{
+		Addr:         env("MINDON_ADDR", ":8090"),
+		DataDir:      env("MINDON_DATA", "./data"),
+		PublicURL:    strings.TrimRight(env("MINDON_PUBLIC_URL", ""), "/"),
+		DockerSocket: env("MINDON_DOCKER_SOCKET", "/var/run/docker.sock"),
+		LocalName:    env("MINDON_LOCAL_NAME", ""),
+		LogLevel:     env("MINDON_LOG_LEVEL", "info"),
+		Demo:         envBool("MINDON_DEMO", false),
+		Retention:    store.DefaultRetention,
+	}
+	localAgent := os.Getenv("MINDON_LOCAL_AGENT")
+	fs := flag.NewFlagSet("mindon", flag.ContinueOnError)
+	fs.StringVar(&c.Addr, "addr", c.Addr, "listen address")
+	fs.StringVar(&c.DataDir, "data", c.DataDir, "data directory")
+	fs.BoolVar(&c.Demo, "demo", c.Demo, "start with fake systems for UI development")
+	if err := fs.Parse(args); err != nil {
+		return c, err
+	}
+	// The demo has its own fake hosts; the real one would only add noise.
+	c.LocalAgent = parseBool(localAgent, !c.Demo)
+
+	var err error
+	if c.Retention.Raw, err = envDur("MINDON_RETENTION_RAW", c.Retention.Raw); err != nil {
+		return c, err
+	}
+	if c.Retention.Minute, err = envDur("MINDON_RETENTION_1M", c.Retention.Minute); err != nil {
+		return c, err
+	}
+	if c.Retention.Hour, err = envDur("MINDON_RETENTION_1H", c.Retention.Hour); err != nil {
+		return c, err
+	}
+	if err := os.MkdirAll(c.DataDir, 0o750); err != nil {
+		return c, fmt.Errorf("create data dir: %w", err)
+	}
+	c.Secret, err = loadSecret(c.DataDir)
+	return c, err
+}
+
+// DBPath is the main database file.
+func (c Config) DBPath() string { return filepath.Join(c.DataDir, "mindon.db") }
+
+// loadSecret returns MINDON_SECRET, or a key generated into secret.key on
+// first run. It encrypts stored secrets in later phases.
+func loadSecret(dir string) ([]byte, error) {
+	if s := os.Getenv("MINDON_SECRET"); s != "" {
+		return []byte(s), nil
+	}
+	path := filepath.Join(dir, "secret.key")
+	b, err := os.ReadFile(path)
+	if err == nil && len(strings.TrimSpace(string(b))) >= 32 {
+		return []byte(strings.TrimSpace(string(b))), nil
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read secret: %w", err)
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, err
+	}
+	key := hex.EncodeToString(raw)
+	if err := os.WriteFile(path, []byte(key+"\n"), 0o600); err != nil {
+		return nil, fmt.Errorf("write secret: %w", err)
+	}
+	return []byte(key), nil
+}
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func envBool(k string, def bool) bool { return parseBool(os.Getenv(k), def) }
+
+func parseBool(v string, def bool) bool {
+	if v == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return def
+	}
+	return b
+}
+
+// envDur accepts Go durations plus a "d" suffix for days ("7d").
+func envDur(k string, def time.Duration) (time.Duration, error) {
+	v := os.Getenv(k)
+	if v == "" {
+		return def, nil
+	}
+	if strings.HasSuffix(v, "d") {
+		n, err := strconv.Atoi(strings.TrimSuffix(v, "d"))
+		if err != nil {
+			return 0, fmt.Errorf("%s: %w", k, err)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", k, err)
+	}
+	return d, nil
+}

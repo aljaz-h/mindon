@@ -1,0 +1,476 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import * as Menu from "@radix-ui/react-dropdown-menu";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { clsx } from "clsx";
+import { Box, MoreHorizontal } from "lucide-react";
+import { type ReactNode, useMemo, useState } from "react";
+import { canManage, useMe } from "../components/auth";
+import { ChartCard } from "../components/ChartCard";
+import { PageHeader } from "../components/PageHeader";
+import { Button, Card, CardHeader, Chip, EmptyState, ErrorBox, Pill, Skeleton } from "../components/ui";
+import { api } from "../lib/api";
+import { bytes, level, longDuration, pct, percentOf, rate, shortDuration, shortKernel, shortOS, timeAgo } from "../lib/format";
+import { useNow, useStored } from "../lib/hooks";
+import { isCrashLooping } from "../lib/live";
+import { keys, useHostSeries, useSystem } from "../lib/queries";
+import type { HostSeries, LiveContainer, RangeName, SystemDetail } from "../lib/types";
+import { EventFeed } from "./Overview";
+
+const RANGES: readonly RangeName[] = ["1h", "12h", "24h", "7d", "30d"];
+
+function RangePicker({ value, onChange }: { value: RangeName; onChange: (r: RangeName) => void }) {
+  return (
+    <div role="group" aria-label="Time range" className="flex rounded-xl border border-border bg-card p-1">
+      {RANGES.map((r) => (
+        <button
+          key={r}
+          type="button"
+          aria-pressed={value === r}
+          onClick={() => onChange(r)}
+          className={clsx(
+            "rounded-lg px-4 py-2 text-[16px] transition-colors",
+            value === r ? "bg-[#27272a] font-medium text-text" : "text-muted hover:text-text",
+          )}
+        >
+          {r}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function StatusPills({ d }: { d: SystemDetail }) {
+  const pills: ReactNode[] = [];
+  if (d.status === "online") pills.push(<Pill key="s" tone="ok"><span className="size-2 rounded-full bg-ok" />Online</Pill>);
+  else if (d.status === "offline") pills.push(<Pill key="s" tone="neutral">Offline · seen {timeAgo(d.lastSeenAt)}</Pill>);
+  else pills.push(<Pill key="s" tone="warn">Waiting for agent</Pill>);
+  const h = d.status === "online" ? d.host : null;
+  if (h) {
+    if (percentOf(h.memUsed, h.memTotal) >= 90) pills.push(<Pill key="m" tone="bad">Memory alert</Pill>);
+    const disk = Math.max(0, ...(h.disks ?? []).map((x) => percentOf(x.used, x.total)));
+    if (disk >= 90) pills.push(<Pill key="d" tone="bad">Disk almost full</Pill>);
+    if ((h.tempMax ?? 0) >= 85) pills.push(<Pill key="t" tone="warn">Running hot</Pill>);
+  }
+  if (d.containers.restarting > 0) pills.push(<Pill key="r" tone="warn">{d.containers.restarting} restarting</Pill>);
+  return <>{pills}</>;
+}
+
+function Chips({ d }: { d: SystemDetail }) {
+  const uptime = d.host?.uptime ?? (d.bootTime ? Date.now() / 1000 - d.bootTime : 0);
+  const chips = [
+    d.ip,
+    d.os && `${shortOS(d.os)}${d.kernel ? ` · kernel ${shortKernel(d.kernel)}` : ""}`,
+    d.cpuModel && `${d.cpuModel.replace(/\(R\)|\(TM\)|CPU|Processor/g, "").replace(/\s+/g, " ").trim()}${d.cores ? ` · ${d.cores} cores` : ""}`,
+    d.ramBytes > 0 && `${bytes(d.ramBytes)} RAM`,
+    uptime > 0 && d.status === "online" && `Up ${longDuration(uptime)}`,
+    d.agentVersion && `Agent v${d.agentVersion}`,
+  ].filter(Boolean) as string[];
+  return (
+    <div className="mt-4 flex flex-wrap gap-2.5">
+      {chips.map((c) => (
+        <Chip key={c}>{c}</Chip>
+      ))}
+    </div>
+  );
+}
+
+function sum(a: number[], b: number[]) {
+  return a.map((v, i) => v + (b[i] ?? 0));
+}
+
+function Charts({ d, series, range, loading }: { d: SystemDetail; series: HostSeries | undefined; range: RangeName; loading: boolean }) {
+  const s = series;
+  const derived = useMemo(() => {
+    if (!s) return null;
+    return {
+      memPct: s.memUsed.map((u, i) => percentOf(u, s.memTotal[i])),
+      io: sum(s.diskRead, s.diskWrite),
+      net: sum(s.netRx, s.netTx),
+      diskPct: s.diskUsed.map((u, i) => percentOf(u, s.diskTotal[i])),
+      tempMax: s.temp.reduce<number | null>((m, v) => (v != null && (m == null || v > m) ? v : m), null),
+    };
+  }, [s]);
+  const h = d.status === "online" ? d.host : null;
+  const ts = s?.ts ?? [];
+  const memPct = h ? percentOf(h.memUsed, h.memTotal) : derived?.memPct.at(-1);
+  const memAlert = memPct != null && level(memPct) === "bad";
+  const diskUsed = (d.disks ?? []).reduce((a, x) => a + x.used, 0);
+  const diskTotal = (d.disks ?? []).reduce((a, x) => a + x.total, 0);
+  const mounts = (d.disks ?? []).map((x) => x.mount);
+  const mountText = mounts.length <= 2 ? mounts.join(" and ") : `${mounts.length} filesystems`;
+  const common = { ts, rangeLabel: range, loading: loading && !s };
+
+  return (
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+      <ChartCard
+        {...common}
+        title="CPU usage"
+        subtitle={d.cores ? `Average across ${d.cores} cores` : "All cores"}
+        values={s?.cpu ?? []}
+        color="#60a5fa"
+        range={[0, 100]}
+        current={h?.cpu ?? s?.cpu.at(-1)}
+        format={(v) => pct(v)}
+      />
+      <ChartCard
+        {...common}
+        title="Memory"
+        subtitle={h ? `${bytes(h.memUsed)} of ${bytes(h.memTotal)} used` : "Used memory"}
+        values={derived?.memPct ?? []}
+        color={memAlert ? "#f87171" : "#a78bfa"}
+        valueClass={memAlert ? "text-bad" : undefined}
+        range={[0, 100]}
+        current={memPct}
+        format={(v) => pct(v)}
+      />
+      <ChartCard
+        {...common}
+        title="Disk I/O"
+        subtitle="Read and write, all devices"
+        values={derived?.io ?? []}
+        color="#a78bfa"
+        current={h ? h.diskRead + h.diskWrite : derived?.io.at(-1)}
+        format={rate}
+      />
+      <ChartCard
+        {...common}
+        title="Network"
+        subtitle="All interfaces · in and out"
+        values={derived?.net ?? []}
+        color="#2dd4bf"
+        current={h ? h.netRx + h.netTx : derived?.net.at(-1)}
+        format={rate}
+      />
+      <ChartCard
+        {...common}
+        title="Temperature"
+        subtitle={derived?.tempMax != null ? `Hottest sensor · max ${Math.round(derived.tempMax)}°C` : "Hottest sensor"}
+        values={s?.temp ?? []}
+        color="#fbbf24"
+        current={h?.tempMax ?? s?.temp.at(-1) ?? null}
+        format={(v) => `${Math.round(v)}°C`}
+        empty="No temperature sensors found on this machine"
+      />
+      <ChartCard
+        {...common}
+        title="Disk usage"
+        subtitle={diskTotal ? `${mountText} · ${bytes(diskUsed)} of ${bytes(diskTotal)}` : "All filesystems"}
+        values={derived?.diskPct ?? []}
+        color="#93c5fd"
+        range={[0, 100]}
+        current={diskTotal ? percentOf(diskUsed, diskTotal) : derived?.diskPct.at(-1)}
+        format={(v) => pct(v)}
+      />
+    </div>
+  );
+}
+
+export function ContainerStatus({ c, now }: { c: LiveContainer; now: number }) {
+  if (isCrashLooping(c, now)) return <Pill tone="warn">Restarting ×{c.restartCount}</Pill>;
+  if (c.health === "unhealthy") return <Pill tone="bad">Unhealthy</Pill>;
+  if (c.state === "running") {
+    const up = c.startedAt ? shortDuration(now / 1000 - c.startedAt) : "";
+    return <Pill tone="ok">Running{up && ` · ${up}`}</Pill>;
+  }
+  if (c.state === "paused") return <Pill tone="neutral">Paused</Pill>;
+  const m = /^(Exited \(\d+\))/.exec(c.status);
+  return <Pill tone="neutral">{m ? m[1] : c.state || "Stopped"}</Pill>;
+}
+
+type SortKey = "name" | "cpu" | "mem" | "net";
+
+export function MemCell({ c, hostRam }: { c: LiveContainer; hostRam: number }) {
+  if (c.state !== "running") return <span className="text-muted">—</span>;
+  const limited = c.memLimit > 0 && (hostRam === 0 || c.memLimit < hostRam * 0.95);
+  if (!limited) return <>{bytes(c.mem)}</>;
+  const p = percentOf(c.mem, c.memLimit);
+  return <span className={clsx(p >= 90 && "text-bad", p >= 75 && p < 90 && "text-warn")}>{`${(c.mem / 2 ** 30).toFixed(1)} / ${bytes(c.memLimit)}`}</span>;
+}
+
+function copy(text: string) {
+  navigator.clipboard?.writeText(text).catch(() => {});
+}
+
+function ContainersCard({ d, now }: { d: SystemDetail; now: number }) {
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "mem", desc: true });
+  const list = useMemo(() => {
+    const val = (c: LiveContainer): number | string =>
+      sort.key === "name" ? c.name : sort.key === "cpu" ? c.cpu : sort.key === "mem" ? c.mem : c.netRx + c.netTx;
+    return [...d.containerList].sort((a, b) => {
+      const x = val(a);
+      const y = val(b);
+      const r = typeof x === "string" ? x.localeCompare(y as string) : (x as number) - (y as number);
+      return sort.desc ? -r : r;
+    });
+  }, [d.containerList, sort]);
+  const sortLabel = { name: "name", cpu: "CPU", mem: "memory", net: "network" }[sort.key];
+  const head = (key: SortKey | null, label: string) => (
+    <th className="whitespace-nowrap px-5 py-4 text-left text-[15px] font-normal text-muted" aria-sort={key && sort.key === key ? (sort.desc ? "descending" : "ascending") : undefined}>
+      {key ? (
+        <button type="button" className="hover:text-text" onClick={() => setSort((s) => ({ key, desc: s.key === key ? !s.desc : key !== "name" }))}>
+          {label}
+          {sort.key === key && <span aria-hidden="true">{sort.desc ? " ↓" : " ↑"}</span>}
+        </button>
+      ) : (
+        label
+      )}
+    </th>
+  );
+
+  return (
+    <Card className="mt-8">
+      <CardHeader
+        title={
+          <>
+            Containers <span className="font-normal text-muted">{d.containerList.length}</span>
+          </>
+        }
+        right={d.containerList.length > 0 && `Sorted by ${sortLabel}`}
+      />
+      {d.containerList.length === 0 ? (
+        <EmptyState icon={<Box size={28} />} title={d.hasDocker ? "No containers on this server" : "Docker not detected"}>
+          {d.hasDocker
+            ? "Containers appear here as soon as they are created."
+            : "Mount /var/run/docker.sock (read-only) into the agent to see containers. Podman's Docker-compatible socket works too."}
+        </EmptyState>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[900px] border-collapse">
+            <thead>
+              <tr>
+                {head("name", "Name")}
+                {head(null, "Image")}
+                {head(null, "Status")}
+                {head("cpu", "CPU")}
+                {head("mem", "Memory")}
+                {head("net", "Net I/O")}
+                {head(null, "Actions")}
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((c) => (
+                <tr key={c.id || c.name} className="border-t border-divider hover:bg-card-hover">
+                  <td className="px-5 py-4 font-mono text-[15px] font-semibold">{c.name}</td>
+                  <td className="max-w-[320px] truncate px-5 py-4 font-mono text-[14px] text-muted" title={c.image}>
+                    {c.image}
+                  </td>
+                  <td className="px-5 py-4">
+                    <ContainerStatus c={c} now={now} />
+                  </td>
+                  <td className="tabular px-5 py-4">{c.state === "running" ? pct(c.cpu) : <span className="text-muted">—</span>}</td>
+                  <td className="tabular px-5 py-4">
+                    <MemCell c={c} hostRam={d.ramBytes} />
+                  </td>
+                  <td className="tabular px-5 py-4 text-muted">{c.state === "running" ? rate(c.netRx + c.netTx) : "—"}</td>
+                  <td className="px-5 py-3">
+                    <Menu.Root>
+                      <Menu.Trigger asChild>
+                        <Button size="sm" aria-label={`More actions for ${c.name}`}>
+                          <MoreHorizontal size={16} />
+                        </Button>
+                      </Menu.Trigger>
+                      <Menu.Portal>
+                        <Menu.Content align="end" sideOffset={6} className="z-50 min-w-48 rounded-lg border border-border bg-card p-1 shadow-xl">
+                          <Menu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]" onSelect={() => copy(c.dockerId)}>
+                            Copy container ID
+                          </Menu.Item>
+                          <Menu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]" onSelect={() => copy(c.image)}>
+                            Copy image name
+                          </Menu.Item>
+                          <div className="px-3 py-2 text-xs text-muted">Logs, restart and shell arrive with the log viewer.</div>
+                        </Menu.Content>
+                      </Menu.Portal>
+                    </Menu.Root>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function RenameDialog({ d, open, onOpenChange }: { d: SystemDetail; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const qc = useQueryClient();
+  const [name, setName] = useState(d.name);
+  const [tags, setTags] = useState(d.tags);
+  const [error, setError] = useState("");
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await api(`/api/systems/${d.id}`, { method: "PATCH", body: { name, tags } });
+      qc.invalidateQueries({ queryKey: keys.system(d.id) });
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save");
+    }
+  }
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[min(480px,92vw)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-6">
+          <Dialog.Title className="text-xl font-semibold">Rename server</Dialog.Title>
+          <Dialog.Description className="mt-1 text-sm text-muted">The agent keeps working; only the name in Mindon changes.</Dialog.Description>
+          <form onSubmit={save} className="mt-5 space-y-4">
+            <label className="block">
+              <span className="text-sm">Name</span>
+              <input required maxLength={64} value={name} onChange={(e) => setName(e.target.value)} className="mt-1 h-11 w-full rounded-lg border border-border bg-input px-3 outline-none focus:border-accent" />
+            </label>
+            <label className="block">
+              <span className="text-sm">Tags</span>
+              <input value={tags} onChange={(e) => setTags(e.target.value)} className="mt-1 h-11 w-full rounded-lg border border-border bg-input px-3 outline-none focus:border-accent" />
+            </label>
+            {error && <p className="text-sm text-bad" role="alert">{error}</p>}
+            <div className="flex justify-end gap-3">
+              <Dialog.Close asChild>
+                <Button variant="ghost">Cancel</Button>
+              </Dialog.Close>
+              <Button type="submit" variant="primary">Save</Button>
+            </div>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function RemoveDialog({ d, open, onOpenChange }: { d: SystemDetail; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function remove() {
+    setBusy(true);
+    try {
+      await api(`/api/systems/${d.id}`, { method: "DELETE" });
+      qc.invalidateQueries();
+      navigate({ to: "/servers" });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove");
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[min(480px,92vw)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-6">
+          <Dialog.Title className="text-xl font-semibold">Remove {d.name}?</Dialog.Title>
+          <Dialog.Description className="mt-2 text-[15px] text-muted">
+            This deletes its metrics history and revokes its agent key, so the agent is disconnected and cannot reconnect. Uninstall the agent on the machine afterwards.
+          </Dialog.Description>
+          {error && <p className="mt-3 text-sm text-bad" role="alert">{error}</p>}
+          <div className="mt-6 flex justify-end gap-3">
+            <Dialog.Close asChild>
+              <Button variant="ghost">Cancel</Button>
+            </Dialog.Close>
+            <Button variant="danger" onClick={remove} disabled={busy}>
+              {busy ? "Removing…" : "Remove server"}
+            </Button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+export function ServerDetailPage() {
+  const { id } = useParams({ from: "/servers/$id" });
+  const q = useSystem(id);
+  const [range, setRange] = useStored<RangeName>("mindon.range", "24h", RANGES);
+  const series = useHostSeries(id, range);
+  const now = useNow();
+  const me = useMe();
+  const [renaming, setRenaming] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const d = q.data;
+
+  if (q.error) {
+    return (
+      <>
+        <PageHeader title="Server" actions={false} breadcrumb={<Link to="/servers" className="hover:text-text">Servers</Link>} />
+        <ErrorBox error={q.error} />
+      </>
+    );
+  }
+  if (!d) {
+    return (
+      <div className="space-y-6">
+        <Skeleton className="h-10 w-72" />
+        <Skeleton className="h-8 w-[600px] max-w-full" />
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-[260px]" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="mb-8 flex flex-wrap items-start justify-between gap-6">
+        <div className="min-w-0">
+          <nav aria-label="Breadcrumb" className="mb-3 text-[15px] text-muted">
+            <Link to="/servers" className="hover:text-text">
+              Servers
+            </Link>{" "}
+            / <span className="text-text">{d.name}</span>
+          </nav>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-[34px] font-semibold leading-tight tracking-tight">{d.name}</h1>
+            <StatusPills d={d} />
+          </div>
+          <Chips d={d} />
+        </div>
+        <div className="flex items-center gap-3">
+          <RangePicker value={range} onChange={setRange} />
+          {canManage(me.data) && (
+            <Menu.Root>
+              <Menu.Trigger asChild>
+                <Button className="h-12 w-12 px-0" aria-label="Server actions">
+                  <MoreHorizontal size={18} />
+                </Button>
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Content align="end" sideOffset={6} className="z-50 min-w-44 rounded-lg border border-border bg-card p-1 shadow-xl">
+                  <Menu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]" onSelect={() => setRenaming(true)}>
+                    Rename…
+                  </Menu.Item>
+                  {!d.isLocal && (
+                    <Menu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-bad outline-none data-[highlighted]:bg-[#1f1f24]" onSelect={() => setRemoving(true)}>
+                      Remove server…
+                    </Menu.Item>
+                  )}
+                </Menu.Content>
+              </Menu.Portal>
+            </Menu.Root>
+          )}
+        </div>
+      </div>
+
+      {d.status === "pending" ? (
+        <Card>
+          <EmptyState title="Waiting for the agent to connect">
+            Run the install command from "Add server" on the machine. Tokens expire after one hour; if it expired, remove this server and add it again.
+          </EmptyState>
+        </Card>
+      ) : (
+        <>
+          <Charts d={d} series={series.data} range={range} loading={series.isLoading} />
+          <ContainersCard d={d} now={now} />
+          <Card className="mt-8">
+            <CardHeader title="Recent events" />
+            <EventFeed events={d.events} now={now} />
+          </Card>
+        </>
+      )}
+      {renaming && <RenameDialog d={d} open onOpenChange={setRenaming} />}
+      {removing && <RemoveDialog d={d} open onOpenChange={setRemoving} />}
+    </>
+  );
+}

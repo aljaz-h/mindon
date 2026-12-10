@@ -1,0 +1,88 @@
+@import "tailwindcss";
+@import "uplot/dist/uPlot.min.css";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
+
+  --color-bg: #0a0a0b;
+  --color-sidebar: #0c0c0e;
+  --color-card: #121214;
+  --color-card-hover: #17171a;
+  --color-border: #1f1f24;
+  --color-divider: #1c1c20;
+  --color-input: #0e0e10;
+  --color-text: #f4f4f5;
+  --color-muted: #a1a1aa;
+  --color-accent: #60a5fa;
+  --color-link: #93c5fd;
+  --color-ok: #4ade80;
+  --color-warn: #fbbf24;
+  --color-bad: #f87171;
+  --color-violet: #a78bfa;
+  --color-teal: #2dd4bf;
+
+  --radius-card: 12px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Visible focus for keyboard users everywhere. */
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* uPlot: transparent, theme-coloured cursor. */
+.uplot,
+.uplot * {
+  font-family: var(--font-mono);
+}
+.u-cursor-x,
+.u-cursor-y {
+  border-color: #3f3f46 !important;
+}
+.u-select {
+  background: rgba(96, 165, 250, 0.08);
+}
+
+@keyframes skeleton {
+  0% { background-position: -200px 0; }
+  100% { background-position: calc(200px + 100%) 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg, #17171a 0, #1f1f24 40px, #17171a 80px) #17171a;
+  background-size: 200px 100%;
+  background-repeat: no-repeat;
+  animation: skeleton 1.4s ease-in-out infinite;
+  border-radius: 6px;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.pulse-dot {
+  animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton, .pulse-dot { animation: none; }
+}

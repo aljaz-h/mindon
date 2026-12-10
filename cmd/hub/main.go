@@ -1,0 +1,183 @@
+// Command mindon is the Mindon hub: web app, API, agent gateway and built-in
+// local agent in one binary.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/aljaz-h/mindon/deploy"
+	"github.com/aljaz-h/mindon/internal/agent"
+	"github.com/aljaz-h/mindon/internal/hub/api"
+	"github.com/aljaz-h/mindon/internal/hub/config"
+	"github.com/aljaz-h/mindon/internal/hub/demo"
+	"github.com/aljaz-h/mindon/internal/hub/gateway"
+	"github.com/aljaz-h/mindon/internal/hub/ingest"
+	"github.com/aljaz-h/mindon/internal/hub/live"
+	"github.com/aljaz-h/mindon/internal/hub/store"
+	"github.com/aljaz-h/mindon/internal/protocol"
+	"github.com/aljaz-h/mindon/internal/version"
+	"github.com/aljaz-h/mindon/web"
+)
+
+// LocalSystemID is the id of the hub's own machine.
+const LocalSystemID = "local"
+
+func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
+		fmt.Println("mindon", version.Version)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(healthcheck())
+	}
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "mindon:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load(os.Args[1:])
+	if err != nil {
+		return err
+	}
+	log := newLogger(cfg.LogLevel)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	st, err := store.Open(ctx, cfg.DBPath())
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer st.Close()
+	if err := st.MarkAllRemoteOffline(ctx); err != nil {
+		return err
+	}
+
+	broker := live.NewBroker()
+	in := ingest.New(st, broker, log)
+	gw := gateway.New(st, in, log)
+
+	srv := &api.Server{Cfg: cfg, Store: st, Ingest: in, Live: broker, Gateway: gw, Log: log, Web: web.Dist(), InstallSh: deploy.InstallScript}
+
+	if cfg.LocalAgent {
+		if err := startLocalAgent(ctx, cfg, st, in, log); err != nil {
+			return err
+		}
+	}
+	if cfg.Demo {
+		d := demo.New(st, in, log)
+		if err := d.Start(ctx); err != nil {
+			return err
+		}
+		srv.Demo = d
+		log.Info("demo mode", "email", demo.AdminEmail, "password", demo.AdminPassword)
+	}
+	go maintenance(ctx, st, cfg.Retention, log)
+
+	httpSrv := &http.Server{Addr: cfg.Addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 1)
+	go func() { errc <- httpSrv.ListenAndServe() }()
+	log.Info("mindon hub started", "version", version.Version, "addr", cfg.Addr, "data", cfg.DataDir, "local_agent", cfg.LocalAgent)
+
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return httpSrv.Shutdown(sctx)
+}
+
+// startLocalAgent monitors the machine the hub runs on, in-process.
+func startLocalAgent(ctx context.Context, cfg config.Config, st *store.Store, in *ingest.Service, log *slog.Logger) error {
+	col := agent.NewCollector(cfg.DockerSocket, log)
+	info := col.SystemInfo(ctx)
+	name := cfg.LocalName
+	if name == "" {
+		name = info.Hostname
+	}
+	if name == "" {
+		name = "local"
+	}
+	if err := st.EnsureLocalSystem(ctx, LocalSystemID, name); err != nil {
+		return fmt.Errorf("create local system: %w", err)
+	}
+	hello := protocol.Hello{AgentVersion: version.Version + " · built-in", ProtocolMajor: version.ProtocolMajor, SystemInfo: info}
+	if err := in.Hello(ctx, LocalSystemID, hello); err != nil {
+		return err
+	}
+	if !col.HasDocker() {
+		log.Info("no Docker socket visible: monitoring the host only", "socket", cfg.DockerSocket)
+	}
+	go col.Run(ctx, agent.DefaultInterval, func(env protocol.Envelope) {
+		if err := in.Handle(ctx, LocalSystemID, env); err != nil && ctx.Err() == nil {
+			log.Warn("local agent ingest", "type", env.Type, "err", err)
+		}
+	})
+	return nil
+}
+
+// maintenance rolls up metrics every minute and prunes old data hourly.
+func maintenance(ctx context.Context, st *store.Store, ret store.Retention, log *slog.Logger) {
+	rollup := time.NewTicker(time.Minute)
+	defer rollup.Stop()
+	prune := time.NewTicker(time.Hour)
+	defer prune.Stop()
+	if err := st.Prune(ctx, time.Now(), ret); err != nil {
+		log.Warn("prune", "err", err)
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-rollup.C:
+			if err := st.Rollup(ctx, time.Now()); err != nil && ctx.Err() == nil {
+				log.Warn("rollup", "err", err)
+			}
+		case <-prune.C:
+			if err := st.Prune(ctx, time.Now(), ret); err != nil && ctx.Err() == nil {
+				log.Warn("prune", "err", err)
+			}
+		}
+	}
+}
+
+// healthcheck is used by the container HEALTHCHECK (no curl in the image).
+func healthcheck() int {
+	addr := os.Getenv("MINDON_ADDR")
+	if addr == "" {
+		addr = ":8090"
+	}
+	if addr[0] == ':' {
+		addr = "127.0.0.1" + addr
+	}
+	c := http.Client{Timeout: 3 * time.Second}
+	resp, err := c.Get("http://" + addr + "/api/health")
+	if err != nil {
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
+}
+
+func newLogger(level string) *slog.Logger {
+	var l slog.Level
+	_ = l.UnmarshalText([]byte(level))
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: l}))
+}

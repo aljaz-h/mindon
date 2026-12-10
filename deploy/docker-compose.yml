@@ -1,0 +1,20 @@
+# Mindon hub: one container, nothing else to configure.
+#   docker compose up -d   →   open http://SERVER:8090
+services:
+  mindon:
+    image: ghcr.io/aljaz-h/mindon:latest
+    container_name: mindon
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    volumes:
+      - mindon-data:/data
+      # Lets the hub monitor its own host and containers (read-only).
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+    # Optional: the address agents use, if it differs from what your browser uses.
+    # environment:
+    #   MINDON_PUBLIC_URL: https://mindon.example.com
+volumes:
+  mindon-data:

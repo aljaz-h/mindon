@@ -1,0 +1,126 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+
+	"github.com/aljaz-h/mindon/internal/protocol"
+)
+
+// Container is a container seen on a system.
+type Container struct {
+	ID           int64             `json:"id"`
+	SystemID     string            `json:"systemId"`
+	DockerID     string            `json:"dockerId"`
+	Name         string            `json:"name"`
+	Image        string            `json:"image"`
+	State        string            `json:"state"`
+	Status       string            `json:"status"`
+	Health       string            `json:"health"`
+	RestartCount int               `json:"restartCount"`
+	Created      int64             `json:"created"`
+	StartedAt    int64             `json:"startedAt"`
+	Labels       map[string]string `json:"labels"`
+	Ports        []string          `json:"ports"`
+	LastSeenAt   int64             `json:"lastSeenAt"`
+}
+
+// StateRemoved marks containers that no longer exist on their host. Their
+// history is kept until retention removes it.
+const StateRemoved = "removed"
+
+// SaveContainerMetrics upserts the containers of one system, writes their raw
+// metrics and marks containers missing from the sample as removed. It returns
+// the container ids keyed by name.
+func (s *Store) SaveContainerMetrics(ctx context.Context, systemID string, ts int64, cm protocol.ContainerMetrics) (map[string]int64, error) {
+	ids := make(map[string]int64, len(cm.Containers))
+	err := s.Tx(ctx, func(tx *sql.Tx) error {
+		up, err := tx.PrepareContext(ctx, `INSERT INTO containers (system_id, docker_id, name, image, state, status, health, restart_count, created, started_at, labels_json, ports_json, last_seen_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(system_id, name) DO UPDATE SET docker_id = excluded.docker_id, image = excluded.image, state = excluded.state,
+			  status = excluded.status, health = excluded.health, restart_count = excluded.restart_count, created = excluded.created,
+			  started_at = excluded.started_at, labels_json = excluded.labels_json, ports_json = excluded.ports_json, last_seen_at = excluded.last_seen_at
+			RETURNING id`)
+		if err != nil {
+			return err
+		}
+		defer up.Close()
+		ins, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO metrics_container_raw (container_id, ts, cpu, mem, mem_limit, net_rx, net_tx, blk_r, blk_w) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer ins.Close()
+		for _, c := range cm.Containers {
+			labels, _ := json.Marshal(nonNilMap(c.Labels))
+			ports, _ := json.Marshal(nonNilSlice(c.Ports))
+			var id int64
+			if err := up.QueryRowContext(ctx, systemID, c.DockerID, c.Name, c.Image, c.State, c.Status, c.Health, c.RestartCount,
+				c.Created, c.StartedAt, string(labels), string(ports), ts, ts).Scan(&id); err != nil {
+				return fmt.Errorf("upsert container %s: %w", c.Name, err)
+			}
+			ids[c.Name] = id
+			if c.State == "running" {
+				if _, err := ins.ExecContext(ctx, id, ts, c.CPU, int64(c.Mem), int64(c.MemLimit), c.NetRx, c.NetTx, c.BlkRead, c.BlkWrite); err != nil {
+					return fmt.Errorf("insert container metrics: %w", err)
+				}
+			}
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE containers SET state = ? WHERE system_id = ? AND last_seen_at < ? AND state != ?`, StateRemoved, systemID, ts, StateRemoved)
+		return err
+	})
+	return ids, err
+}
+
+func nonNilMap(m map[string]string) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	return m
+}
+
+func nonNilSlice(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// Containers lists the containers of a system ("" for all systems), without
+// removed ones.
+func (s *Store) Containers(ctx context.Context, systemID string) ([]Container, error) {
+	q := `SELECT id, system_id, docker_id, name, image, state, status, health, restart_count, created, started_at, labels_json, ports_json, last_seen_at
+		FROM containers WHERE state != ?`
+	args := []any{StateRemoved}
+	if systemID != "" {
+		q += ` AND system_id = ?`
+		args = append(args, systemID)
+	}
+	q += ` ORDER BY name COLLATE NOCASE`
+	rows, err := s.R.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Container
+	for rows.Next() {
+		var c Container
+		var labels, ports string
+		if err := rows.Scan(&c.ID, &c.SystemID, &c.DockerID, &c.Name, &c.Image, &c.State, &c.Status, &c.Health, &c.RestartCount,
+			&c.Created, &c.StartedAt, &labels, &ports, &c.LastSeenAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(labels), &c.Labels)
+		_ = json.Unmarshal([]byte(ports), &c.Ports)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ContainerIDByName returns the id of a container, or 0 when unknown.
+func (s *Store) ContainerIDByName(ctx context.Context, systemID, name string) int64 {
+	var id int64
+	_ = s.R.QueryRowContext(ctx, `SELECT id FROM containers WHERE system_id = ? AND name = ?`, systemID, name).Scan(&id)
+	return id
+}

@@ -1,0 +1,174 @@
+<p align="center">
+  <img src="web/public/favicon.svg" width="72" alt="Mindon logo: an arch with a glowing blue lamp and a star above it">
+</p>
+
+<h1 align="center">Mindon</h1>
+
+<p align="center">
+  Self-hosted monitoring for homelabs and small servers.<br>
+  Server metrics, Docker containers, logs and uptime checks in <b>one app</b>, linked together.
+</p>
+
+<p align="center"><img src="docs/screenshots/overview.png" alt="Mindon overview: summary cards, a systems table with CPU, memory and disk meters, and a recent events feed" width="900"></p>
+
+> *Mindon* is Quenya for "tower", after the Mindon Eldaliéva, whose lamp could be seen from far away.
+
+**Status:** Phase 1 of 5 is done: the hub, the built-in local agent, remote agents and live metrics. Logs, uptime checks, alert rules and incident timelines are next (see [the roadmap](#roadmap)).
+
+## Quick start (60 seconds)
+
+On the machine that will run Mindon:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/aljaz-h/mindon/main/deploy/docker-compose.yml
+```
+
+```bash
+docker compose up -d
+```
+
+Open `http://YOUR-SERVER:8090`, create the admin account, and the host plus its containers appear within seconds. That is the whole setup: one container, no config file, no database server.
+
+The compose file is short enough to paste:
+
+```yaml
+services:
+  mindon:
+    image: ghcr.io/aljaz-h/mindon:latest
+    restart: unless-stopped
+    ports: ["8090:8090"]
+    volumes:
+      - mindon-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+volumes:
+  mindon-data:
+```
+
+### Add more servers
+
+Click **Add server**, give it a name, and copy one of the three snippets (Docker Compose, one-liner, or a static binary with systemd) to the other machine. The agent dials *out* to the hub over WebSocket, so you never open ports or expose the Docker socket on that machine. The dialog flips to "connected" by itself as soon as the agent starts.
+
+<p align="center"><img src="docs/screenshots/add-server.png" alt="Add a server dialog with a Docker Compose snippet and a waiting-for-agent status" width="760"></p>
+
+### Try it without servers
+
+```bash
+make demo
+```
+
+This builds everything and starts the hub with five fake servers, 43 containers, 30 days of history and live updates. Sign in with `demo@mindon.local` / `mindon-demo`. In demo mode the Add server dialog has a **Simulate connect** button.
+
+## What you get today
+
+| | |
+|---|---|
+| **Overview** | Servers, containers, a live systems table with CPU / memory / disk meters, network, temperature and uptime, and a feed of recent events (agent connects, container starts, crashes, OOM kills, health changes). |
+| **Server detail** | Host facts, CPU / memory / disk I/O / network / temperature / disk usage charts for 1h, 12h, 24h, 7d and 30d, and a sortable containers table that spots crash loops and containers near their memory limit. |
+| **Containers** | Every container on every server, grouped by host, with fuzzy search. |
+| **Agents** | One-command enrollment with single-use tokens that expire in an hour, permanent per-agent keys stored hashed, revoke by removing the server, 10 minutes of buffering while the hub is unreachable, reconnect with backoff and jitter. |
+| **Live everything** | One multiplexed WebSocket per browser tab; nothing reloads. |
+| **⌘K** | Jump to any server, container or page; `g o`, `g s`, `g c` shortcuts. |
+
+<p align="center"><img src="docs/screenshots/server.png" alt="Server detail page with six metric charts and a containers table" width="900"></p>
+
+## How it compares
+
+| | Mindon | Beszel | Dozzle | Uptime Kuma |
+|---|---|---|---|---|
+| Host and container metrics with history | ✅ | ✅ | – | – |
+| Live Docker logs | Phase 2 | – | ✅ | – |
+| Stored, searchable logs | Phase 2 | – | – | – |
+| Uptime checks and status pages | Phase 3 | – | – | ✅ |
+| Incidents that link checks, containers, logs and metrics | Phase 4 | – | – | – |
+| Agents dial out (no open ports) | ✅ | optional | – | n/a |
+| Containers to run for a single server | 1 | 2 | 1 | 1 |
+
+All three are great tools; Mindon's point is having them in one place, tied together, so that when a site goes down you see the container that crashed and the memory that ran out on the same screen.
+
+## Configuration
+
+Everything has a default. Set these only if you need them:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `MINDON_ADDR` | `:8090` | Listen address |
+| `MINDON_DATA` | `/data` in the image, `./data` otherwise | Database and secret key |
+| `MINDON_PUBLIC_URL` | from the browser's address | URL agents use, e.g. `https://mindon.example.com` |
+| `MINDON_LOCAL_AGENT` | `true` | Monitor the hub's own machine |
+| `MINDON_LOCAL_NAME` | host name | Name of the hub's own machine |
+| `MINDON_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker or Podman socket |
+| `MINDON_RETENTION_RAW` / `_1M` / `_1H` | `24h` / `7d` / `365d` | How long 10-second, 1-minute and 1-hour data is kept |
+| `MINDON_SECRET` | generated into `/data/secret.key` | Key for encrypting stored secrets |
+
+Agent variables: `HUB_URL`, `TOKEN` (first start only), `KEY_FILE` (default `/var/lib/mindon-agent/key`), `DOCKER_SOCKET`, `INSECURE=true` to allow a hub without HTTPS.
+
+### HTTPS and reverse proxies
+
+Run Mindon behind Caddy, Traefik or Nginx for HTTPS; agents refuse plain `ws://` unless `INSECURE=true` is set. Make sure WebSocket upgrades pass through.
+
+Caddy:
+
+```
+mindon.example.com {
+	reverse_proxy mindon:8090
+}
+```
+
+Nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8090;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+Traefik needs no special settings; WebSockets work out of the box.
+
+## FAQ
+
+**Does it need the internet?** No. Fonts and scripts are bundled, there is no telemetry, and agents only talk to your hub.
+
+**Is the Docker socket safe to mount?** It is mounted read-only, and Phase 1 only reads from it. Container actions (restart, shell) come in Phase 2, will be off by default, admin-only and audit-logged.
+
+**Podman?** Point `MINDON_DOCKER_SOCKET` / `DOCKER_SOCKET` at Podman's Docker-compatible socket.
+
+**How much does it use?** Measured on a 4-core VM: the hub idles at about 46 MiB of RAM with the local host and one remote agent, the agent at about 5 MiB. The hub image is about 32 MB and the agent image about 11 MB.
+
+**How do I remove a server?** Server page → ⋯ → Remove server. This revokes its agent key immediately.
+
+**What if a host's disks don't show inside the container?** The image reports `/` by default. Mount the host root read-only (`/:/hostfs:ro`) and set `HOST_ROOT=/hostfs` to see every filesystem.
+
+## Development
+
+Requirements: Go 1.26+, Node 22+.
+
+```bash
+make            # build web app + hub + agent into ./bin
+make test       # Go tests (race detector) + web typecheck and unit tests
+make e2e        # Playwright flows against a freshly started hub
+make demo       # hub with fake data on :8090
+make dev        # Vite dev server with hot reload, proxying to the hub on :8090
+make docker     # build the hub image
+```
+
+Layout: `cmd/hub` and `cmd/agent` are the two binaries; `internal/agent` holds the collectors shared by the remote agent and the hub's built-in agent; `internal/hub/*` is the hub (store, API, gateway, ingest, live updates); `web/` is the React app that gets embedded into the hub binary. Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
+
+## Roadmap
+
+1. ✅ Hub, local agent, remote agents, live metrics
+2. Logs: live tail, search, optional storage with retention, container actions and shell
+3. Uptime checks, notifications (Discord, Telegram, ntfy, Gotify, Slack, email, webhooks), public status pages
+4. Alert rules and incidents: one timeline that links metrics, container events, logs and checks, with a likely cause
+5. Polish: roles, 2FA, OIDC, API keys, backups, Prometheus endpoint, PWA
+
+## License
+
+MIT

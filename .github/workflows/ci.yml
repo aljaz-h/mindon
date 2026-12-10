@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Lint
+        run: make lint
+      - name: Test (includes Docker integration against the runner's socket)
+        run: make test-go
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: cd web && npm ci --no-audit --no-fund
+      - name: Typecheck and unit tests
+        run: cd web && npm run typecheck && npm test
+      - name: Build
+        run: cd web && npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 3
+
+  e2e:
+    needs: [go, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - run: cd web && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+      - run: ./scripts/e2e.sh
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build hub image
+        run: docker build -f deploy/Dockerfile -t mindon:ci .
+      - name: Build agent image
+        run: docker build -f deploy/agent.Dockerfile -t mindon-agent:ci .
+      - name: Check image sizes (hub < 40 MB, agent < 30 MB)
+        run: |
+          hub=$(docker image inspect mindon:ci --format '{{.Size}}')
+          agent=$(docker image inspect mindon-agent:ci --format '{{.Size}}')
+          echo "hub=$hub agent=$agent"
+          test "$hub" -lt 41943040 && test "$agent" -lt 31457280
+      - name: Smoke test
+        run: |
+          docker run -d --name hub -p 8090:8090 -v /var/run/docker.sock:/var/run/docker.sock:ro -v /proc:/host/proc:ro -v /sys:/host/sys:ro mindon:ci
+          for i in $(seq 1 30); do curl -fs localhost:8090/api/health && exit 0; sleep 1; done
+          docker logs hub; exit 1
