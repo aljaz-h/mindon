@@ -7,7 +7,20 @@ import { Button } from "./ui";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
-export function PageHeader({ title, subtitle, actions = true, breadcrumb }: { title: ReactNode; subtitle?: ReactNode; actions?: boolean; breadcrumb?: ReactNode }) {
+export function PageHeader({
+  title,
+  subtitle,
+  actions = true,
+  breadcrumb,
+  primary,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  actions?: boolean;
+  breadcrumb?: ReactNode;
+  /** Replaces the "Add server" button with page-specific actions. */
+  primary?: ReactNode;
+}) {
   const palette = usePalette();
   const addServer = useAddServer();
   const me = useMe();
@@ -29,7 +42,8 @@ export function PageHeader({ title, subtitle, actions = true, breadcrumb }: { ti
             <span className="flex-1 truncate">Search anything…</span>
             <kbd className="rounded border border-border px-1.5 py-0.5 font-mono text-xs text-muted">{isMac ? "⌘K" : "Ctrl K"}</kbd>
           </button>
-          {canManage(me.data) && (
+          {primary}
+          {!primary && canManage(me.data) && (
             <Button variant="primary" className="h-12 px-5 text-[16px]" onClick={addServer.open}>
               <Plus size={18} /> Add server
             </Button>

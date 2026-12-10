@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -22,6 +23,8 @@ import (
 	"github.com/aljaz-h/mindon/internal/hub/ingest"
 	"github.com/aljaz-h/mindon/internal/hub/live"
 	"github.com/aljaz-h/mindon/internal/hub/logs"
+	"github.com/aljaz-h/mindon/internal/hub/monitor"
+	"github.com/aljaz-h/mindon/internal/hub/notify"
 	"github.com/aljaz-h/mindon/internal/hub/relay"
 	"github.com/aljaz-h/mindon/internal/hub/store"
 )
@@ -40,11 +43,25 @@ type Server struct {
 	Gateway    *gateway.Gateway
 	Relay      *relay.Relay
 	Logs       *logs.Service
+	Monitors   *monitor.Engine
+	Checker    *monitor.Checker
+	Notifier   *notify.Notifier
 	Log        *slog.Logger
 	Web        fs.FS // built web app; may be empty
 	InstallSh  []byte
 	Demo       Demo
 	loginLimit *auth.Limiter
+	baseURL    atomic.Value // string: last URL a signed-in browser used
+}
+
+// BaseURL is the hub's address for links in notifications: MINDON_PUBLIC_URL,
+// or the address the last signed-in browser used.
+func (s *Server) BaseURL() string {
+	if s.Cfg.PublicURL != "" {
+		return s.Cfg.PublicURL
+	}
+	v, _ := s.baseURL.Load().(string)
+	return v
 }
 
 // Handler builds the HTTP handler.
@@ -56,6 +73,9 @@ func (s *Server) Handler() http.Handler {
 	r.Use(securityHeaders)
 
 	r.Get("/agent/connect", s.Gateway.ServeHTTP)
+	// Heartbeats from cron jobs and scripts: no session, the token is the key.
+	r.Get("/push/{token}", s.push)
+	r.Post("/push/{token}", s.push)
 	r.Get("/install.sh", s.installScript)
 
 	r.Route("/api", func(r chi.Router) {
@@ -65,6 +85,8 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/setup", s.setupStatus)
 		r.Post("/setup", s.setup)
 		r.Post("/auth/login", s.login)
+		r.Get("/public/status", s.publicStatusByDomain)
+		r.Get("/public/status/{slug}", s.publicStatusBySlug)
 
 		r.Group(func(r chi.Router) {
 			r.Use(requireAuth)
@@ -84,6 +106,41 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/logs/export", s.exportLogs)
 			r.Get("/logs/settings", s.getLogSettings)
 			r.Get("/log-alerts", s.listLogAlerts)
+			r.Get("/monitors", s.listMonitors)
+			r.Get("/monitors/suggestions", s.monitorSuggestions)
+			r.Get("/monitors/{id}", s.getMonitor)
+			r.Get("/monitors/{id}/series", s.monitorSeries)
+			r.Get("/notifications", s.listNotifications)
+			r.Get("/channels", s.listChannels)
+			r.Get("/maintenance", s.listMaintenance)
+			r.Get("/status-pages", s.listStatusPages)
+			r.Get("/status-pages/{id}", s.getStatusPage)
+			r.Group(func(r chi.Router) {
+				r.Use(requireRole("admin", "editor"))
+				r.Post("/monitors", s.saveMonitor)
+				r.Post("/monitors/test", s.testMonitor)
+				r.Put("/monitors/{id}", s.saveMonitor)
+				r.Post("/monitors/{id}/test", s.testMonitor)
+				r.Delete("/monitors/{id}", s.deleteMonitor)
+				r.Post("/monitors/{id}/pause", s.pauseMonitor)
+				r.Post("/maintenance", s.saveMaintenance)
+				r.Put("/maintenance/{id}", s.saveMaintenance)
+				r.Delete("/maintenance/{id}", s.deleteMaintenance)
+				r.Post("/status-pages", s.saveStatusPage)
+				r.Put("/status-pages/{id}", s.saveStatusPage)
+				r.Delete("/status-pages/{id}", s.deleteStatusPage)
+				r.Post("/status-pages/{id}/incidents", s.saveStatusIncident)
+				r.Put("/status-pages/{id}/incidents/{iid}", s.saveStatusIncident)
+				r.Delete("/status-pages/{id}/incidents/{iid}", s.deleteStatusIncident)
+			})
+			r.Group(func(r chi.Router) {
+				r.Use(requireRole("admin"))
+				r.Post("/channels", s.saveChannel)
+				r.Post("/channels/test", s.testChannel)
+				r.Put("/channels/{id}", s.saveChannel)
+				r.Post("/channels/{id}/test", s.testChannel)
+				r.Delete("/channels/{id}", s.deleteChannel)
+			})
 			r.With(requireRole("admin", "editor")).Patch("/systems/{id}", s.updateSystem)
 			r.With(requireRole("admin")).Delete("/systems/{id}", s.deleteSystem)
 			r.With(requireRole("admin")).Put("/systems/{id}/settings", s.updateSystemSettings)

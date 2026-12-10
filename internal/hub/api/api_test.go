@@ -25,7 +25,10 @@ import (
 	"github.com/aljaz-h/mindon/internal/hub/live"
 	"github.com/aljaz-h/mindon/internal/hub/logs"
 	"github.com/aljaz-h/mindon/internal/hub/logstore"
+	"github.com/aljaz-h/mindon/internal/hub/monitor"
+	"github.com/aljaz-h/mindon/internal/hub/notify"
 	"github.com/aljaz-h/mindon/internal/hub/relay"
+	"github.com/aljaz-h/mindon/internal/hub/secretbox"
 	"github.com/aljaz-h/mindon/internal/hub/store"
 )
 
@@ -60,7 +63,15 @@ func newTestHub(t *testing.T) *testHub {
 	lctx, stop := context.WithCancel(ctx)
 	t.Cleanup(stop)
 	go lg.Run(lctx)
-	srv := &Server{Cfg: config.Config{}, Store: st, Ingest: in, Live: broker, Gateway: gateway.New(st, in, rl, log), Relay: rl, Logs: lg, Log: log, InstallSh: []byte("#!/bin/sh")}
+	box, _ := secretbox.New([]byte("test-secret-test-secret-test-secret"))
+	notifier := notify.New(st, box, log)
+	notifier.Backoff = nil
+	checker := &monitor.Checker{}
+	eng := monitor.New(st, checker, notifier, broker, in.AddEvent, log)
+	go func() { _ = eng.Run(lctx) }()
+	srv := &Server{Cfg: config.Config{}, Store: st, Ingest: in, Live: broker, Gateway: gateway.New(st, in, rl, log), Relay: rl, Logs: lg,
+		Monitors: eng, Checker: checker, Notifier: notifier, Log: log, InstallSh: []byte("#!/bin/sh")}
+	eng.BaseURL = srv.BaseURL
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	jar, _ := cookiejar.New(nil)

@@ -9,6 +9,8 @@ import type {
   HostSeries,
   LiveContainer,
   MindonEvent,
+  Monitor,
+  MonitorDetail,
   Overview,
   System,
   SystemDetail,
@@ -211,9 +213,35 @@ export function applyToCache(qc: QueryClient, msg: LiveMessage) {
         qc.setQueryData<SystemDetail>(keys.system(ev.systemId), (d) => d && { ...d, events: [ev, ...d.events].slice(0, 20) });
       }
       if (ev.containerId && ev.kind === "logs.alert") qc.invalidateQueries({ queryKey: keys.container(ev.containerId) });
+      if (ev.source === "monitor") qc.invalidateQueries({ queryKey: keys.notifications });
+      break;
+    }
+    case "monitor.update": {
+      const { id, monitor } = msg.payload as { id: number; monitor: Monitor | null };
+      if (!monitor) {
+        qc.setQueryData<Monitor[]>(keys.monitors, (l) => l?.filter((m) => m.id !== id));
+        qc.removeQueries({ queryKey: keys.monitor(id) });
+        break;
+      }
+      const known = qc.getQueryData<Monitor[]>(keys.monitors)?.some((m) => m.id === id);
+      if (!known) qc.invalidateQueries({ queryKey: keys.monitors });
+      qc.setQueryData<Monitor[]>(keys.monitors, (l) => l?.map((m) => (m.id === id ? mergeMonitor(m, monitor) : m)));
+      qc.setQueryData<MonitorDetail>(keys.monitor(id), (d) => d && { ...d, monitor: mergeMonitor(d.monitor, monitor) });
       break;
     }
   }
+}
+
+/** Applies a live state update, keeping view-only fields and appending the
+ * new check to the recent strip. */
+export function mergeMonitor(old: Monitor, next: Monitor): Monitor {
+  const merged: Monitor = { ...old, ...next, config: old.config, target: old.target, pushUrl: old.pushUrl, channels: next.channels ?? old.channels };
+  if (next.lastCheckAt > old.lastCheckAt && old.recent) {
+    const check = { ts: next.lastCheckAt, ok: next.status === "up" || (next.status === "maintenance" && next.failCount === 0), latencyMs: next.lastLatencyMs, msg: next.lastMsg };
+    merged.recent = [...old.recent, check].slice(-Math.max(40, old.recent.length));
+  }
+  if (next.enabled !== old.enabled || next.lastCheckAt === 0) merged.recent = old.recent;
+  return merged;
 }
 
 const HOUR = 3_600_000;

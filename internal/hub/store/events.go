@@ -50,6 +50,8 @@ type EventFilter struct {
 	SystemID    string
 	ContainerID int64
 	Kind        string
+	Source      string
+	Ref         string // exact ref_json
 }
 
 // Events returns the newest events matching f.
@@ -67,6 +69,14 @@ func (s *Store) Events(ctx context.Context, f EventFilter, limit int) ([]Event, 
 	if f.Kind != "" {
 		q += ` AND kind = ?`
 		args = append(args, f.Kind)
+	}
+	if f.Source != "" {
+		q += ` AND source = ?`
+		args = append(args, f.Source)
+	}
+	if f.Ref != "" {
+		q += ` AND ref_json = ?`
+		args = append(args, f.Ref)
 	}
 	q += ` ORDER BY ts DESC, id DESC LIMIT ?`
 	args = append(args, limit)

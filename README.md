@@ -13,7 +13,7 @@
 
 > *Mindon* is Quenya for "tower", after the Mindon Eldaliéva, whose lamp could be seen from far away.
 
-**Status:** Phases 1 and 2 of 5 are done: the hub, the built-in local agent, remote agents, live metrics, and Docker logs with search, storage, alerts and container actions. Uptime checks, alert rules and incident timelines are next (see [the roadmap](#roadmap)).
+**Status:** Phases 1–3 of 5 are done: the hub, the built-in local agent, remote agents, live metrics, Docker logs with search, storage, alerts and container actions, and uptime monitors with notifications and public status pages. Alert rules and incident timelines are next (see [the roadmap](#roadmap)).
 
 ## Quick start (60 seconds)
 
@@ -69,15 +69,25 @@ This builds everything and starts the hub with five fake servers, 43 containers,
 | **Containers** | Every container on every server, grouped by host, with fuzzy search. |
 | **Logs** | Live tail of any container (last 300 lines, then follow) at 1,000+ lines/s without stutter; plain or regex search; levels detected from JSON, logfmt, `ERROR`/`WARN`/`[error]` prefixes and stderr; stack traces grouped into one entry; pretty JSON on expand; pause/resume; split view with up to 4 containers; download as `.log`; local timestamps. |
 | **Stored logs** | Optional, per server or per container: kept as one SQLite file per day with full-text search, so a search over a week of 5 million lines answers in well under a second. "Jump to time" shows what was logged around any moment. Retention and a daily size cap are set in Settings. |
-| **Log alerts** | A regex and a count in a window (e.g. `OOM|killed` 3× in 5 minutes on `api`) fires an event on the overview. Notifications arrive in Phase 3. |
+| **Log alerts** | A regex and a count in a window (e.g. `OOM|killed` 3× in 5 minutes on `api`) fires an event on the overview and a message on your default notification channels. |
 | **Container actions** | Start, stop, restart, pull & recreate, remove (with confirmation) and a shell in the browser (xterm.js). Off by default, turned on per server, admins only, every action in the audit log. |
+| **Monitors** | HTTP(S) (status codes, keyword, JSON path, headers, body, basic/bearer auth), TCP port, ping, DNS, SSL certificate expiry, domain expiry (RDAP), push/heartbeat URLs for cron jobs, and Docker container running/healthy. Per-monitor interval, retries before "down", a faster retry interval while confirming, jittered scheduling, response-time history (1h to 90d), groups, tags and maintenance windows (one-off, daily or weekly). |
+| **Suggestions** | Mindon reads your containers' published ports, Traefik `Host()` rules, Caddy labels and health checks and offers ready-made monitors, already linked to the container. |
+| **Notifications** | Discord, Slack, Telegram, ntfy, Gotify, email (SMTP) and webhooks with your own body template. A test button per channel. One message when a monitor goes down, one when it's back up, never one per check. Channel settings are encrypted at rest. |
+| **Status pages** | Public pages at `/status/<name>` or on your own domain: groups, 90-day uptime bars, incident posts, light, dark or automatic theme. Visitors never see URLs, hosts or error messages. |
 | **Agents** | One-command enrollment with single-use tokens that expire in an hour, permanent per-agent keys stored hashed, revoke by removing the server, 10 minutes of buffering while the hub is unreachable, reconnect with backoff and jitter. |
 | **Live everything** | One multiplexed WebSocket per browser tab; nothing reloads. |
-| **⌘K** | Jump to any server, container or page; `g o`, `g s`, `g c`, `g l` shortcuts; `/` searches the log pane. |
+| **⌘K** | Jump to any server, container or page; `g o`, `g s`, `g c`, `g l`, `g m` shortcuts; `/` searches the log pane. |
 
 <p align="center"><img src="docs/screenshots/server.png" alt="Server detail page with six metric charts and a containers table" width="900"></p>
 
 <p align="center"><img src="docs/screenshots/logs.png" alt="Logs viewer: containers grouped by server on the left, a live tail with level chips and counts, and a restart badge" width="900"></p>
+
+<p align="center"><img src="docs/screenshots/monitors.png" alt="Monitors list grouped by Public, Certificates and Home, with a strip of recent checks, uptime for 24 hours and 30 days, and response time per monitor" width="900"></p>
+
+<p align="center"><img src="docs/screenshots/monitor.png" alt="Monitor detail: down for 3 minutes with HTTP 502, uptime and response-time cards, recent checks, a response-time chart, status changes and notifications sent" width="900"></p>
+
+<p align="center"><img src="docs/screenshots/status-page.png" alt="Public status page in light theme: overall state, an open incident, and 90-day uptime bars per service" width="700"></p>
 
 ## How it compares
 
@@ -86,7 +96,8 @@ This builds everything and starts the hub with five fake servers, 43 containers,
 | Host and container metrics with history | ✅ | ✅ | – | – |
 | Live Docker logs | ✅ | – | ✅ | – |
 | Stored, searchable logs | ✅ | – | – | – |
-| Uptime checks and status pages | Phase 3 | – | – | ✅ |
+| Uptime checks, notifications and status pages | ✅ | – | – | ✅ |
+| Monitors suggested from your containers | ✅ | – | – | – |
 | Incidents that link checks, containers, logs and metrics | Phase 4 | – | – | – |
 | Agents dial out (no open ports) | ✅ | optional | – | n/a |
 | Containers to run for a single server | 1 | 2 | 1 | 1 |
@@ -106,12 +117,20 @@ Everything has a default. Set these only if you need them:
 | `MINDON_LOCAL_NAME` | host name | Name of the hub's own machine |
 | `MINDON_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker or Podman socket |
 | `MINDON_RETENTION_RAW` / `_1M` / `_1H` | `24h` / `7d` / `365d` | How long 10-second, 1-minute and 1-hour data is kept |
-| `MINDON_SECRET` | generated into `/data/secret.key` | Key for encrypting stored secrets |
+| `MINDON_SECRET` | generated into `/data/secret.key` | Key that encrypts notification channel settings (webhook URLs, tokens, SMTP passwords). Back it up with the database; without it those settings can't be read and must be re-entered. |
 | `MINDON_DISABLE_ACTIONS` | `false` | Make the built-in agent refuse container actions and shells, whatever the settings say |
 
 Agent variables: `HUB_URL`, `TOKEN` (first start only), `KEY_FILE` (default `/var/lib/mindon-agent/key`), `DOCKER_SOCKET`, `INSECURE=true` to allow a hub without HTTPS, `DISABLE_ACTIONS=true` to refuse container actions and shells on that machine.
 
 Log storage (retention, default 7 days, and a daily size cap, default 500 MB) is set in **Settings → Log storage**; stored logs live in `/data/logs/YYYY-MM-DD.db`.
+
+### Monitors, notifications and status pages
+
+- **Down means "N failed checks in a row"** (Retries, default 3). While confirming, checks run every Retry interval (default 20 s), so a site that goes down is reported within interval + (retries − 1) × retry interval, never later than interval × retries. You get one message when it goes down and one when it's back, with how long it was down.
+- **Maintenance windows** pause notifications for the monitors they cover; checks keep running and maintenance time doesn't count against uptime.
+- **Push monitors** give you a URL such as `https://mindon.example.com/push/abc123`. Call it from your job (`curl -fsS -m 10 --retry 3 <url>`); no call within the interval means down. Add `?status=down&msg=…` to report a failure yourself.
+- **Domain expiry** uses public RDAP (rdap.org), so it needs internet access; everything else works offline.
+- **Custom domains for status pages:** set the domain on the page, point DNS at your reverse proxy and forward it to Mindon with the original `Host` header. Mindon serves that page on `/`.
 
 ### HTTPS and reverse proxies
 
@@ -174,7 +193,7 @@ Layout: `cmd/hub` and `cmd/agent` are the two binaries; `internal/agent` holds t
 
 1. ✅ Hub, local agent, remote agents, live metrics
 2. ✅ Logs: live tail, search, optional storage with retention, log alerts, container actions and shell
-3. Uptime checks, notifications (Discord, Telegram, ntfy, Gotify, Slack, email, webhooks), public status pages
+3. ✅ Uptime checks, notifications (Discord, Telegram, ntfy, Gotify, Slack, email, webhooks), public status pages
 4. Alert rules and incidents: one timeline that links metrics, container events, logs and checks, with a likely cause
 5. Polish: roles, 2FA, OIDC, API keys, backups, Prometheus endpoint, PWA
 

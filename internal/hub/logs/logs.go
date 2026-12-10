@@ -50,6 +50,8 @@ type Service struct {
 	ls     *logstore.Store
 	ingest *ingest.Service
 	log    *slog.Logger
+	// OnAlert is called when a pattern alert fires (notifications).
+	OnAlert func(ctx context.Context, title, body string)
 
 	writes  chan []logstore.Line
 	dropped int64

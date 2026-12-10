@@ -23,7 +23,10 @@ import (
 	"github.com/aljaz-h/mindon/internal/hub/live"
 	"github.com/aljaz-h/mindon/internal/hub/logs"
 	"github.com/aljaz-h/mindon/internal/hub/logstore"
+	"github.com/aljaz-h/mindon/internal/hub/monitor"
+	"github.com/aljaz-h/mindon/internal/hub/notify"
 	"github.com/aljaz-h/mindon/internal/hub/relay"
+	"github.com/aljaz-h/mindon/internal/hub/secretbox"
 	"github.com/aljaz-h/mindon/internal/hub/store"
 	"github.com/aljaz-h/mindon/internal/protocol"
 	"github.com/aljaz-h/mindon/internal/version"
@@ -77,7 +80,19 @@ func run() error {
 	lg := logs.New(st, rl, ls, in, log)
 	go lg.Run(ctx)
 
-	srv := &api.Server{Cfg: cfg, Store: st, Ingest: in, Live: broker, Gateway: gw, Relay: rl, Logs: lg, Log: log, Web: web.Dist(), InstallSh: deploy.InstallScript}
+	box, err := secretbox.New(cfg.Secret)
+	if err != nil {
+		return err
+	}
+	notifier := notify.New(st, box, log)
+	checker := &monitor.Checker{Containers: containerLookup(st, in, rl)}
+	eng := monitor.New(st, checker, notifier, broker, in.AddEvent, log)
+	srv := &api.Server{Cfg: cfg, Store: st, Ingest: in, Live: broker, Gateway: gw, Relay: rl, Logs: lg, Monitors: eng, Checker: checker,
+		Notifier: notifier, Log: log, Web: web.Dist(), InstallSh: deploy.InstallScript}
+	eng.BaseURL = srv.BaseURL
+	lg.OnAlert = func(ctx context.Context, title, body string) {
+		notifier.Dispatch(context.WithoutCancel(ctx), notifier.DefaultChannels(ctx), 0, notify.Message{Kind: "log_alert", Title: title, Body: body, Time: time.Now()})
+	}
 
 	if cfg.LocalAgent {
 		if err := startLocalAgent(ctx, cfg, st, in, rl, log); err != nil {
@@ -86,12 +101,19 @@ func run() error {
 	}
 	if cfg.Demo {
 		d := demo.New(st, in, rl, ls, log)
+		d.Notifier = notifier
+		checker.Fake = demo.FakeCheck
 		if err := d.Start(ctx); err != nil {
 			return err
 		}
 		srv.Demo = d
 		log.Info("demo mode", "email", demo.AdminEmail, "password", demo.AdminPassword)
 	}
+	go func() {
+		if err := eng.Run(ctx); err != nil {
+			log.Error("monitors", "err", err)
+		}
+	}()
 	go maintenance(ctx, st, lg, cfg.Retention, log)
 
 	httpSrv := &http.Server{Addr: cfg.Addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
@@ -155,6 +177,21 @@ func (l localLink) Send(_ context.Context, env protocol.Envelope) error {
 	return nil
 }
 
+// containerLookup tells docker monitors whether a container is running.
+func containerLookup(st *store.Store, in *ingest.Service, rl *relay.Relay) monitor.ContainerLookup {
+	return func(systemID, name string) (string, string, bool, bool) {
+		if !rl.Online(systemID) {
+			return "", "", false, false
+		}
+		for _, c := range in.Snapshot(systemID).Containers {
+			if c.Name == name {
+				return c.State, c.Health, true, true
+			}
+		}
+		return "", "", false, true
+	}
+}
+
 // maintenance rolls up metrics every minute and prunes old data hourly.
 func maintenance(ctx context.Context, st *store.Store, lg *logs.Service, ret store.Retention, log *slog.Logger) {
 	rollup := time.NewTicker(time.Minute)
@@ -178,6 +215,9 @@ func maintenance(ctx context.Context, st *store.Store, lg *logs.Service, ret sto
 				log.Warn("prune", "err", err)
 			}
 			lg.Prune(time.Now())
+			if err := st.PruneMonitors(ctx, time.Now()); err != nil && ctx.Err() == nil {
+				log.Warn("prune monitors", "err", err)
+			}
 		}
 	}
 }

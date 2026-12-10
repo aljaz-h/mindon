@@ -1,6 +1,26 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
-import type { AuditEntry, ContainerDetail, ContainerRow, HostSeries, LogAlert, LogSettings, Overview, RangeName, SystemDetail, SystemView } from "./types";
+import type {
+  AuditEntry,
+  Channel,
+  ContainerDetail,
+  ContainerRow,
+  HostSeries,
+  LatencyPoint,
+  LogAlert,
+  LogSettings,
+  MaintenanceWindow,
+  Monitor,
+  MonitorDetail,
+  Overview,
+  RangeName,
+  SentNotification,
+  StatusIncident,
+  StatusPage,
+  Suggestion,
+  SystemDetail,
+  SystemView,
+} from "./types";
 
 export const keys = {
   me: ["me"] as const,
@@ -14,7 +34,28 @@ export const keys = {
   logSettings: ["logSettings"] as const,
   logAlerts: ["logAlerts"] as const,
   audit: ["audit"] as const,
+  monitors: ["monitors"] as const,
+  monitor: (id: number) => ["monitor", id] as const,
+  monitorSeries: (id: number, range: string) => ["monitorSeries", id, range] as const,
+  suggestions: ["suggestions"] as const,
+  channels: ["channels"] as const,
+  notifications: ["notifications"] as const,
+  maintenance: ["maintenance"] as const,
+  statusPages: ["statusPages"] as const,
+  statusPage: (id: number) => ["statusPage", id] as const,
 };
+
+export const useMonitors = () => useQuery({ queryKey: keys.monitors, queryFn: () => api<Monitor[]>("/api/monitors"), refetchInterval: 60_000 });
+export const useMonitor = (id: number) => useQuery({ queryKey: keys.monitor(id), queryFn: () => api<MonitorDetail>(`/api/monitors/${id}`) });
+export const useMonitorSeries = (id: number, range: string) =>
+  useQuery({ queryKey: keys.monitorSeries(id, range), queryFn: () => api<LatencyPoint[]>(`/api/monitors/${id}/series?range=${range}`), refetchInterval: 60_000 });
+export const useSuggestions = (enabled: boolean) => useQuery({ queryKey: keys.suggestions, queryFn: () => api<Suggestion[]>("/api/monitors/suggestions"), enabled });
+export const useChannels = () => useQuery({ queryKey: keys.channels, queryFn: () => api<Channel[]>("/api/channels") });
+export const useNotifications = () => useQuery({ queryKey: keys.notifications, queryFn: () => api<SentNotification[]>("/api/notifications") });
+export const useMaintenance = () => useQuery({ queryKey: keys.maintenance, queryFn: () => api<MaintenanceWindow[]>("/api/maintenance") });
+export const useStatusPages = () => useQuery({ queryKey: keys.statusPages, queryFn: () => api<StatusPage[]>("/api/status-pages") });
+export const useStatusPage = (id: number) =>
+  useQuery({ queryKey: keys.statusPage(id), queryFn: () => api<{ page: StatusPage; incidents: StatusIncident[] }>(`/api/status-pages/${id}`), enabled: id > 0 });
 
 export const useContainer = (id: number | null) =>
   useQuery({

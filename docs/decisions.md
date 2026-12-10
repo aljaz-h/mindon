@@ -73,3 +73,35 @@ Choices made where the spec left room, following its rule: pick the simpler opti
 **The live view keeps at most 20,000 entries per pane.** Older entries are dropped (trimmed to 16,000 in one go to avoid per-line array shifts). Rendering is virtualised with `@tanstack/react-virtual`; at 1,000 lines/s the e2e test measures 60 fps with about 50 rows in the DOM. xterm.js is loaded only when a shell opens, so it adds nothing to the main bundle.
 
 **Logs page URL holds the panes** (`/logs?c=12,15`), so a split view can be bookmarked or shared within the team.
+
+## Phase 3
+
+**"Retries" means failed checks in a row before "down".** A monitor at interval 60 s with 3 retries is *pending* after the first failure, checked again every retry interval (default 20 s, never longer than the interval), and *down* on the third failure in a row. Worst-case detection is interval + (retries − 1) × retry interval, which is within the spec's interval × retries. One successful check resets the count.
+
+**One message per change, not per check.** `monitors.notified` records whether a "down" message went out. Down sends once and sets it; further failed checks send nothing; the first success after a notified down sends one "back up" (with how long it was down) and clears it. A monitor that recovers while still pending sends nothing. Restarts keep the column, so a hub restart in the middle of an outage doesn't send a second "down". Each channel gets up to three attempts (now, +5 s, +30 s); every attempt's outcome is in `notification_log` and on the monitor page.
+
+**Maintenance pauses notifications, not checks.** Results inside a window are stored as `maint` (status "maintenance") and count neither as up nor as down in uptime percentages. Windows can repeat daily or weekly and apply to all or selected monitors.
+
+**Jittered scheduling.** Each monitor runs in its own goroutine; the first check waits a random 0–min(interval, 10 s) so a restart doesn't fire every check at once, and every later delay gets ±5 % jitter. HTTP checks use a fresh transport with keep-alives off, so every check measures a full connection and nothing idles between checks.
+
+**Push monitors are checked by absence.** `/push/{token}` (GET or POST, no session, outside `/api`) records an up check, or a down one with `?status=down&msg=…`. Every interval without a push counts as a failed check, so retries apply to heartbeats too. The token is 128 random bits, shown only to editors.
+
+**Domain expiry uses RDAP via rdap.org.** WHOIS has no standard format; RDAP is JSON with an `expiration` event. Results are cached for 12 hours per domain. This is the only check that needs internet access; it fails with a clear message when offline.
+
+**Ping uses unprivileged ICMP first.** It tries `udp4` ICMP sockets (allowed when `net.ipv4.ping_group_range` includes the user, as in Docker's default), then raw sockets. If neither is allowed the check says so instead of pretending the host is down.
+
+**Notification channel settings are encrypted, monitor auth is not.** Channel configs (webhook URLs carry their own secret, bot tokens, SMTP passwords) are sealed with AES-256-GCM using a key derived from `MINDON_SECRET` (`/data/secret.key`, generated on first run) and only ever returned masked. Monitor auth fields (basic password, bearer token, headers) are stored in plain JSON because every check needs them and they are usually low-value health-check credentials; they are masked for viewers. Phase 5's DB export will encrypt both.
+
+**Masked secrets round-trip.** The API returns `••••••` for set secrets. Saving a form that still holds the placeholder keeps the stored value, so editing a channel's name doesn't require retyping its token.
+
+**Webhook bodies are Go templates.** `{{json .Title}}` quotes safely; the default body is a flat JSON object. Templates are parsed when saved, so a typo is an error in the dialog, not a silent failure at 3 a.m.
+
+**Log alerts go to default channels.** Phase 2's pattern alerts now also notify every channel marked "default" (kind `log_alert`), once per firing thanks to the existing cooldown.
+
+**Status pages never show targets or messages.** The public JSON contains page title, description, theme, groups, monitor names, current status, 90 daily bars and incidents from the last 30 days, nothing else. Unpublished pages are visible only to signed-in users (preview). Responses are cacheable for 30 s.
+
+**Custom domains without a second listener.** A page can claim a domain; when a request's `Host` matches a published page's domain, the hub injects `<meta name="mindon-status" content="slug">` into `index.html` and the app renders that page on every path, without the sign-in screen. TLS is the reverse proxy's job, like for the app itself.
+
+**Suggestions are heuristics, never automatic.** From running containers: Traefik `Host()` rules (https when the router has TLS or a cert resolver or a `websecure`-like entrypoint), Caddy `caddy`/`caddy_N` labels, published TCP ports (HTTP for common web ports, TCP otherwise; databases stay TCP), and a Docker "healthy" check for containers with a health check. Anything already monitored is left out. Nothing is created until someone clicks Add, and every suggestion is pre-linked to its server and container so Phase 4 can correlate outages.
+
+**Demo mode answers checks itself.** Demo monitors get 90 days of generated history and `Checker.Fake` answers their live checks, so `make demo` never reaches the network; the API monitor stays down to tell the OOM story; the demo's Discord channel is disabled.

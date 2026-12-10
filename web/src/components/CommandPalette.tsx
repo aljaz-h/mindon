@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Command } from "cmdk";
-import { Box, LayoutGrid, LogOut, Plus, ScrollText, Server, Settings } from "lucide-react";
+import { Activity, Box, Globe, LayoutGrid, LogOut, Plus, ScrollText, Server, Settings } from "lucide-react";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { useContainers, useOverview } from "../lib/queries";
+import { useContainers, useMonitors, useOverview } from "../lib/queries";
 import { useAddServer } from "./AddServer";
 import { canManage, useMe } from "./auth";
 
@@ -15,7 +15,7 @@ const itemClass =
   "flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-[15px] text-muted data-[selected=true]:bg-[#1f1f24] data-[selected=true]:text-text";
 const groupClass = "[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-[#71717a]";
 
-/** ⌘K palette plus the "g o" / "g s" / "g c" / "g l" go-to shortcuts. */
+/** ⌘K palette plus the "g o" / "g s" / "g c" / "g l" / "g m" go-to shortcuts. */
 export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
@@ -35,7 +35,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (Date.now() - lastG.current < 1000) {
-        const to = { o: "/", s: "/servers", c: "/containers", l: "/logs" }[e.key];
+        const to = { o: "/", s: "/servers", c: "/containers", l: "/logs", m: "/monitors" }[e.key];
         if (to) {
           e.preventDefault();
           navigate({ to });
@@ -60,6 +60,7 @@ function Palette({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const overview = useOverview();
   const containers = useContainers();
+  const monitors = useMonitors();
   const addServer = useAddServer();
   const me = useMe();
   const go = (to: string, params?: Record<string, string>, search?: Record<string, string>) => {
@@ -94,6 +95,12 @@ function Palette({ onClose }: { onClose: () => void }) {
           <Command.Item className={itemClass} onSelect={() => go("/logs")}>
             <ScrollText size={16} /> Logs
           </Command.Item>
+          <Command.Item className={itemClass} onSelect={() => go("/monitors")}>
+            <Activity size={16} /> Monitors
+          </Command.Item>
+          <Command.Item className={itemClass} onSelect={() => go("/status-pages")}>
+            <Globe size={16} /> Status pages
+          </Command.Item>
           <Command.Item className={itemClass} onSelect={() => go("/settings")}>
             <Settings size={16} /> Settings
           </Command.Item>
@@ -104,6 +111,16 @@ function Palette({ onClose }: { onClose: () => void }) {
               <Command.Item key={s.id} value={`server ${s.name} ${s.tags}`} className={itemClass} onSelect={() => go("/servers/$id", { id: s.id })}>
                 <Server size={16} /> {s.name}
                 <span className="ml-auto text-xs">{s.status}</span>
+              </Command.Item>
+            ))}
+          </Command.Group>
+        )}
+        {monitors.data && monitors.data.length > 0 && (
+          <Command.Group heading="Monitors" className={groupClass}>
+            {monitors.data.map((m) => (
+              <Command.Item key={m.id} value={`monitor ${m.name} ${m.target ?? ""} ${m.group}`} className={itemClass} onSelect={() => go("/monitors/$id", { id: String(m.id) })}>
+                <Activity size={16} /> {m.name}
+                <span className="ml-auto text-xs">{m.status}</span>
               </Command.Item>
             ))}
           </Command.Group>

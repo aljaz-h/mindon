@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0 (unreleased): Phase 3, uptime and notifications
+
+### Added
+- **Monitors** (`/monitors`, `g m`): HTTP(S) with accepted status codes, keyword (or its absence), JSON path with expected value, method, headers, body, basic or bearer auth, redirects and TLS options; TCP port; ping (ICMP, v4 and v6); DNS (A, AAAA, CNAME, MX, NS, TXT, custom resolver, expected answer); SSL certificate expiry; domain expiry over RDAP; push/heartbeat URLs (`/push/<token>`, `?status=down&msg=…`); Docker container running or healthy, through the agents.
+- Per-monitor interval, retries before down, retry interval while confirming, timeout; ±5 % jitter and a random first delay; one-off **Test** before saving and **Check now** after.
+- **History:** every check for 7 days, hourly for 90 days, daily for 400 days; uptime for 24 h and 30 days; response-time charts for 1h, 24h, 7d, 30d and 90d; a strip of the last checks in the list.
+- **Groups, tags, filters** and a **maintenance** planner (one-off, daily, weekly; all or selected monitors) that pauses notifications without counting as downtime.
+- **Suggestions** from running containers: Traefik `Host()` rules, Caddy labels, published ports and health checks, pre-linked to server and container.
+- **Notifications:** Discord, Slack, Telegram, ntfy, Gotify, SMTP email (STARTTLS, TLS or none) and webhooks with Go-template bodies, custom method and headers. Test button per channel, per-monitor channel choice with defaults, retries with backoff, a log of every delivery. Channel settings encrypted with `MINDON_SECRET` and masked in the API. Log pattern alerts now notify the default channels too.
+- **Status pages** (`/status-pages`): groups of monitors, 90-day uptime bars, overall state, incident posts (investigating → identified → monitoring → resolved), light/dark/automatic theme, draft preview, public URL `/status/<slug>` and optional custom domain. Targets and error messages are never public.
+- Monitor events (`monitor.down`, `monitor.up`) in the events feed; live updates of status, latency and checks over the existing WebSocket.
+- Demo mode: twelve monitors with 90 days of history (one down, telling the `api` OOM story), a maintenance window, a disabled Discord channel, a published status page with incidents. Demo checks never touch the network.
+
+### Verified
+- **Done when:** `TestDownDetectedOnceAndRecoveryOnce` takes a real HTTP site down with interval 1 s × 3 retries: down detected and notified after 3 s (limit 3 s), exactly one "down" webhook during the outage however many checks fail, and exactly one "back up" ("Back up after 4s") on recovery; maintenance windows suppress both (`go test -race ./internal/hub/monitor`).
+- Playwright: create an HTTP monitor against the hub, a push monitor, a webhook channel whose test message is that push (the push monitor turns up), and a published status page viewed signed out with no targets leaked.
+- Every check type against local servers (TLS with a self-signed cert, fake DNS and SMTP servers, RDAP stub); unprivileged ping works inside the hub image.
+- Hub image 36.6 MB, agent 10.7 MB. Hub in Docker with 30 monitors (26 HTTP at 20 s, ping, TCP, DNS, push): 46 MiB RAM, ~0 % CPU between checks.
+
 ## 0.2.0 (unreleased): Phase 2, logs
 
 ### Added

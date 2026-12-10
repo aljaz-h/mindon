@@ -232,3 +232,196 @@ export interface AuditEntry {
   detail: string;
   ok: boolean;
 }
+
+// Uptime monitors (Phase 3).
+
+export type MonitorType = "http" | "tcp" | "ping" | "dns" | "ssl" | "domain" | "push" | "docker";
+export type MonitorStatus = "pending" | "up" | "down" | "maintenance" | "paused";
+
+export interface MonitorConfig {
+  url?: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  authType?: "" | "none" | "basic" | "bearer";
+  authUser?: string;
+  authPass?: string;
+  authToken?: string;
+  acceptedCodes?: string;
+  keyword?: string;
+  keywordInvert?: boolean;
+  jsonPath?: string;
+  jsonExpected?: string;
+  ignoreTls?: boolean;
+  noRedirects?: boolean;
+  host?: string;
+  port?: number;
+  recordType?: string;
+  resolver?: string;
+  expected?: string;
+  expiryDays?: number;
+  requireHealthy?: boolean;
+}
+
+export interface CheckRecord {
+  ts: number;
+  ok: boolean;
+  latencyMs: number | null;
+  msg: string;
+}
+
+export interface Monitor {
+  id: number;
+  name: string;
+  type: MonitorType;
+  config: MonitorConfig | null;
+  intervalSec: number;
+  retryIntervalSec: number;
+  retries: number;
+  timeoutSec: number;
+  enabled: boolean;
+  group: string;
+  tags: string[];
+  systemId: string;
+  containerName: string;
+  channels: number[];
+  status: MonitorStatus;
+  failCount: number;
+  lastCheckAt: number;
+  lastChangeAt: number;
+  lastLatencyMs: number | null;
+  lastMsg: string;
+  certExpiresAt: number;
+  createdAt: number;
+  // From the API's view.
+  target?: string;
+  uptime24h?: number | null;
+  uptime30d?: number | null;
+  latency24h?: number | null;
+  recent?: CheckRecord[] | null;
+  pushUrl?: string;
+}
+
+export interface MonitorDetail {
+  monitor: Monitor;
+  notifications: SentNotification[];
+  events: MindonEvent[];
+}
+
+export interface LatencyPoint {
+  ts: number;
+  avg: number | null;
+  max: number | null;
+  up: number;
+  down: number;
+}
+
+export interface Suggestion {
+  key: string;
+  name: string;
+  type: MonitorType;
+  config: MonitorConfig;
+  systemId: string;
+  systemName: string;
+  containerName: string;
+  reason: string;
+}
+
+export type ChannelType = "discord" | "telegram" | "ntfy" | "gotify" | "slack" | "email" | "webhook";
+
+export interface ChannelConfig {
+  webhookUrl?: string;
+  username?: string;
+  botToken?: string;
+  chatId?: string;
+  apiUrl?: string;
+  serverUrl?: string;
+  topic?: string;
+  token?: string;
+  priority?: number;
+  host?: string;
+  port?: number;
+  password?: string;
+  from?: string;
+  to?: string;
+  security?: string;
+  url?: string;
+  method?: string;
+  headers?: Record<string, string>;
+  bodyTemplate?: string;
+  contentType?: string;
+}
+
+export interface Channel {
+  id: number;
+  name: string;
+  type: ChannelType;
+  enabled: boolean;
+  isDefault: boolean;
+  createdAt: number;
+  config?: ChannelConfig;
+  error?: string;
+}
+
+export interface SentNotification {
+  id: number;
+  ts: number;
+  channelId: number;
+  channel: string;
+  monitorId: number;
+  kind: string;
+  title: string;
+  ok: boolean;
+  error: string;
+}
+
+export interface MaintenanceWindow {
+  id: number;
+  name: string;
+  startsAt: number;
+  endsAt: number;
+  recurrence: "none" | "daily" | "weekly";
+  monitors: number[];
+  createdAt: number;
+}
+
+export interface StatusPage {
+  id: number;
+  slug: string;
+  title: string;
+  description: string;
+  theme: "auto" | "light" | "dark";
+  customDomain: string;
+  published: boolean;
+  groups: { name: string; monitors: number[] }[];
+  createdAt: number;
+}
+
+export interface StatusIncident {
+  id: number;
+  pageId: number;
+  title: string;
+  body: string;
+  status: "investigating" | "identified" | "monitoring" | "resolved";
+  createdAt: number;
+  updatedAt: number;
+  resolvedAt: number;
+}
+
+export interface DayBar {
+  day: string;
+  up: number;
+  down: number;
+  maint: number;
+  pct: number | null;
+}
+
+export interface PublicStatus {
+  title: string;
+  description: string;
+  theme: "auto" | "light" | "dark";
+  overall: "operational" | "degraded" | "outage" | "maintenance";
+  groups: { name: string; monitors: { id: number; name: string; status: MonitorStatus; uptime90d: number | null; bars: DayBar[] }[] }[];
+  incidents: StatusIncident[];
+  updatedAt: number;
+}

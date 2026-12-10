@@ -86,3 +86,40 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .skeleton, .pulse-dot { animation: none; }
 }
+
+/* Public status pages can be light. Tailwind colours are variables, so a
+   wrapper class swaps the palette (darker status colours keep 4.5:1). */
+.status-light {
+  --color-bg: #f7f7f8;
+  --color-card: #ffffff;
+  --color-card-hover: #f4f4f5;
+  --color-border: #e4e4e7;
+  --color-divider: #ececef;
+  --color-input: #ffffff;
+  --color-text: #18181b;
+  --color-muted: #52525b;
+  --color-accent: #2563eb;
+  --color-link: #1d4ed8;
+  --color-ok: #15803d;
+  --color-warn: #a16207;
+  --color-bad: #dc2626;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+  .status-auto {
+    --color-bg: #f7f7f8;
+    --color-card: #ffffff;
+    --color-card-hover: #f4f4f5;
+    --color-border: #e4e4e7;
+    --color-divider: #ececef;
+    --color-input: #ffffff;
+    --color-text: #18181b;
+    --color-muted: #52525b;
+    --color-accent: #2563eb;
+    --color-link: #1d4ed8;
+    --color-ok: #15803d;
+    --color-warn: #a16207;
+    --color-bad: #dc2626;
+    color-scheme: light;
+  }
+}

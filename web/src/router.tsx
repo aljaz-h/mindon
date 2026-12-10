@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Outlet, useRouterState } from "@tanstack/react-router";
 import { clsx } from "clsx";
-import { Activity, Globe, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import { useEffect } from "react";
 import { AddServerProvider } from "./components/AddServer";
 import { useMe, useSetupStatus } from "./components/auth";
@@ -13,11 +13,15 @@ import { live } from "./lib/live";
 import { LoginPage, SetupPage } from "./pages/Auth";
 import { ContainersPage } from "./pages/Containers";
 import { LogsPage } from "./pages/Logs";
+import { MonitorDetailPage } from "./pages/MonitorDetail";
+import { MonitorsPage } from "./pages/Monitors";
 import { OverviewPage } from "./pages/Overview";
 import { ServerDetailPage } from "./pages/ServerDetail";
 import { ServersPage } from "./pages/Servers";
 import { SettingsPage } from "./pages/Settings";
+import { PublicStatusPage, customDomainSlug } from "./pages/PublicStatus";
 import { SoonPage } from "./pages/Soon";
+import { StatusPageEditor, StatusPagesPage } from "./pages/StatusPages";
 
 function Splash() {
   return (
@@ -56,8 +60,19 @@ function Shell() {
   );
 }
 
-/** Decides between first-run setup, sign-in and the app. */
+// A custom domain pointed at the hub serves its status page on every path.
+const domainSlug = customDomainSlug();
+
+/** Public status pages skip sign-in; everything else goes through the app. */
 function Root() {
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  if (domainSlug) return <PublicStatusPage slug={null} />;
+  if (path.startsWith("/status/")) return <Outlet />;
+  return <AppRoot />;
+}
+
+/** Decides between first-run setup, sign-in and the app. */
+function AppRoot() {
   const setup = useSetupStatus();
   const me = useMe();
   if (setup.error || me.error) {
@@ -86,15 +101,8 @@ const logsRoute = createRoute({
   validateSearch: (s: Record<string, unknown>): { c?: string } => (typeof s.c === "string" || typeof s.c === "number" ? { c: String(s.c) } : {}),
   component: LogsPage,
 });
-const monitorsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/monitors",
-  component: () => (
-    <SoonPage title="Monitors" icon={<Activity size={28} />}>
-      HTTP, TCP, ping, DNS, SSL and heartbeat checks with notifications.
-    </SoonPage>
-  ),
-});
+const monitorsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/monitors", component: MonitorsPage });
+const monitorRoute = createRoute({ getParentRoute: () => rootRoute, path: "/monitors/$id", component: MonitorDetailPage });
 const incidentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/incidents",
@@ -104,15 +112,15 @@ const incidentsRoute = createRoute({
     </SoonPage>
   ),
 });
-const statusRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/status-pages",
-  component: () => (
-    <SoonPage title="Status pages" icon={<Globe size={28} />}>
-      Public pages with uptime bars and incident posts.
-    </SoonPage>
-  ),
-});
+const statusRoute = createRoute({ getParentRoute: () => rootRoute, path: "/status-pages", component: StatusPagesPage });
+const statusEditRoute = createRoute({ getParentRoute: () => rootRoute, path: "/status-pages/$id", component: StatusPageEditor });
+// Public: rendered by Root without sign-in or app chrome.
+const publicStatusRoute = createRoute({ getParentRoute: () => rootRoute, path: "/status/$slug", component: PublicBySlug });
+
+function PublicBySlug() {
+  const { slug } = publicStatusRoute.useParams();
+  return <PublicStatusPage slug={slug} />;
+}
 
 const routeTree = rootRoute.addChildren([
   overviewRoute,
@@ -121,8 +129,11 @@ const routeTree = rootRoute.addChildren([
   containersRoute,
   logsRoute,
   monitorsRoute,
+  monitorRoute,
   incidentsRoute,
   statusRoute,
+  statusEditRoute,
+  publicStatusRoute,
   settingsRoute,
 ]);
 

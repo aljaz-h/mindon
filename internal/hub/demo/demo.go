@@ -19,6 +19,7 @@ import (
 	"github.com/aljaz-h/mindon/internal/hub/auth"
 	"github.com/aljaz-h/mindon/internal/hub/ingest"
 	"github.com/aljaz-h/mindon/internal/hub/logstore"
+	"github.com/aljaz-h/mindon/internal/hub/notify"
 	"github.com/aljaz-h/mindon/internal/hub/relay"
 	"github.com/aljaz-h/mindon/internal/hub/store"
 	"github.com/aljaz-h/mindon/internal/protocol"
@@ -111,6 +112,8 @@ type Demo struct {
 	relay *relay.Relay
 	ls    *logstore.Store
 	log   *slog.Logger
+	// Notifier seals the demo's notification channel; optional.
+	Notifier *notify.Notifier
 
 	mu      sync.Mutex
 	ctx     context.Context
@@ -132,6 +135,14 @@ func (d *Demo) Start(ctx context.Context) error {
 	if _, err := d.st.GetKV(ctx, "demo_seeded"); errors.Is(err, store.ErrNotFound) {
 		if err := d.seed(ctx, ps); err != nil {
 			return fmt.Errorf("seed demo: %w", err)
+		}
+	}
+	if _, err := d.st.GetKV(ctx, "demo_monitors_seeded"); errors.Is(err, store.ErrNotFound) {
+		if err := d.seedMonitors(ctx, time.Now()); err != nil {
+			return fmt.Errorf("seed demo monitors: %w", err)
+		}
+		if err := d.st.SetKV(ctx, "demo_monitors_seeded", "1"); err != nil {
+			return err
 		}
 	}
 	for _, p := range ps {

@@ -150,6 +150,7 @@ type meResponse struct {
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	u, _ := currentUser(r)
 	sess, _ := currentSession(r)
+	s.baseURL.Store(s.hubURL(r))
 	writeJSON(w, http.StatusOK, meResponse{User: u, CSRF: sess.CSRF, Demo: s.Cfg.Demo})
 }
 

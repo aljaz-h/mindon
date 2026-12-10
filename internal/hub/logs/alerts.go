@@ -98,6 +98,9 @@ func (s *Service) fire(ctx context.Context, r *rule, f *follower, count int, l p
 	s.ingest.AddEvent(ctx, store.Event{SystemID: f.systemID, ContainerID: f.containerID, Source: "logs", Kind: "logs.alert",
 		Severity: "bad", Text: text, Ref: string(ref)})
 	s.log.Info("log alert fired", "alert", r.Name, "container", f.key, "count", count)
+	if s.OnAlert != nil {
+		s.OnAlert(ctx, fmt.Sprintf("Log alert: %s", r.Name), fmt.Sprintf("Matched %d× in %s on %s (%s)\n%s", count, window(r.WindowSec), f.name, sysName, truncate(l.Msg, 300)))
+	}
 }
 
 func window(sec int) string {

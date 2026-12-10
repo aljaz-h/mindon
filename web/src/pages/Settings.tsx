@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMe } from "../components/auth";
 import { AuditCard, LogAlertsCard, LogStorageCard } from "../components/LogSettings";
+import { ChannelsCard } from "../components/monitors/Channels";
 import { PageHeader } from "../components/PageHeader";
 import { Button, Card, CardHeader, Kbd, StatusDot } from "../components/ui";
 import { api } from "../lib/api";
@@ -54,6 +55,7 @@ export function SettingsPage() {
             ))}
           </ul>
         </Card>
+        <ChannelsCard />
         <LogStorageCard />
         <LogAlertsCard />
         <AuditCard />
@@ -70,6 +72,8 @@ export function SettingsPage() {
             <dd className="text-muted">Go to containers</dd>
             <dt><Kbd>g</Kbd> <Kbd>l</Kbd></dt>
             <dd className="text-muted">Go to logs</dd>
+            <dt><Kbd>g</Kbd> <Kbd>m</Kbd></dt>
+            <dd className="text-muted">Go to monitors</dd>
             <dt><Kbd>/</Kbd></dt>
             <dd className="text-muted">Search the focused log pane</dd>
           </dl>

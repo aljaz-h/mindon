@@ -11,6 +11,7 @@ export function Modal({
   description,
   children,
   wide,
+  size,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -18,6 +19,7 @@ export function Modal({
   description?: ReactNode;
   children: ReactNode;
   wide?: boolean;
+  size?: "md";
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -26,7 +28,7 @@ export function Modal({
         <Dialog.Content
           className={clsx(
             "fixed left-1/2 top-1/2 z-50 max-h-[90vh] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-card p-6",
-            wide ? "w-[min(1100px,95vw)]" : "w-[min(520px,92vw)]",
+            wide ? "w-[min(1100px,95vw)]" : size === "md" ? "w-[min(760px,94vw)]" : "w-[min(520px,92vw)]",
           )}
         >
           <Dialog.Title className="text-xl font-semibold">{title}</Dialog.Title>

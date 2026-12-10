@@ -16,9 +16,9 @@ const items: NavItem[] = [
   { to: "/servers", label: "Servers", icon: <Server size={19} /> },
   { to: "/containers", label: "Containers", icon: <Box size={19} /> },
   { to: "/logs", label: "Logs", icon: <Terminal size={19} /> },
-  { to: "/monitors", label: "Monitors", icon: <Activity size={19} />, soon: true },
+  { to: "/monitors", label: "Monitors", icon: <Activity size={19} /> },
   { to: "/incidents", label: "Incidents", icon: <TriangleAlert size={19} />, soon: true },
-  { to: "/status-pages", label: "Status pages", icon: <Globe size={19} />, soon: true },
+  { to: "/status-pages", label: "Status pages", icon: <Globe size={19} /> },
 ];
 
 const linkClass =
