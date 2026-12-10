@@ -79,7 +79,14 @@ This builds everything and starts the hub with five fake servers, 43 containers,
 | **Status pages** | Public pages at `/status/<name>` or on your own domain: groups, 90-day uptime bars, incident posts, light, dark or automatic theme. Visitors never see URLs, hosts or error messages. |
 | **Agents** | One-command enrollment with single-use tokens that expire in an hour, permanent per-agent keys stored hashed, revoke by removing the server, 10 minutes of buffering while the hub is unreachable, reconnect with backoff and jitter. |
 | **Live everything** | One multiplexed WebSocket per browser tab; nothing reloads. |
-| **⌘K** | Jump to any server, container or page; `g o`, `g s`, `g c`, `g l`, `g m`, `g i` shortcuts; `/` searches the log pane. |
+| **⌘K** | Jump to any server, container or page, or run an action: add a monitor, server or user, create an API key, back up now, acknowledge an incident, pause or check a monitor, silence a server, restart a container. `g o`, `g s`, `g c`, `g l`, `g m`, `g i` shortcuts; `/` searches the log pane. |
+| **Users and sign-in** | Admins, editors (monitors, rules, status pages, incidents) and read-only viewers. Two-factor sign-in with any authenticator app plus 10 single-use recovery codes. Optional single sign-on with any OpenID Connect provider (Authentik, Authelia, Keycloak, Pocket ID, Google…). |
+| **API** | Every screen is built on a REST API, described at `/api/openapi.json`. API keys act with their own role, never more than their owner's. |
+| **Prometheus** | `/metrics` exposes servers, filesystems, containers, monitors (up, latency, uptime, certificate days) and open incidents for Grafana or alerting you already have. |
+| **Badges** | SVG badges for status pages and the monitors on them: status, uptime (24h or 30d) or response time, for READMEs and wikis. |
+| **Backups** | Download a backup or restore one from Settings; scheduled backups to a folder or any S3-compatible bucket (AWS, Backblaze B2, MinIO, Garage, R2), keeping the last N. |
+| **Updates** | Settings → About says when a new release is out (a small notice in the sidebar too), and remote agents installed from the binary update themselves with one click, checksum-verified. |
+| **Phone and PWA** | Every page works on a phone; add Mindon to your home screen for a full-screen app. |
 
 <p align="center"><img src="docs/screenshots/incident.png" alt="Incident timeline: API is down, with the OOM kill, exit code 137, failed checks and heap errors from the logs, the likely cause 'Container api hit its memory limit', a memory sparkline and the linked monitor, container and host" width="900"></p>
 
@@ -123,8 +130,15 @@ Everything has a default. Set these only if you need them:
 | `MINDON_RETENTION_RAW` / `_1M` / `_1H` | `24h` / `7d` / `365d` | How long 10-second, 1-minute and 1-hour data is kept |
 | `MINDON_SECRET` | generated into `/data/secret.key` | Key that encrypts notification channel settings (webhook URLs, tokens, SMTP passwords). Back it up with the database; without it those settings can't be read and must be re-entered. |
 | `MINDON_DISABLE_ACTIONS` | `false` | Make the built-in agent refuse container actions and shells, whatever the settings say |
+| `MINDON_UPDATE_CHECK` | `true` | Look for new releases on GitHub once a day (nothing about you is sent) |
+| `MINDON_METRICS_PUBLIC` | `false` | Serve `/metrics` without an API key, for a scraper on a trusted network |
+| `MINDON_OIDC_ISSUER` | – | Turns on single sign-on, e.g. `https://auth.example.com/application/o/mindon` |
+| `MINDON_OIDC_CLIENT_ID` / `_CLIENT_SECRET` | – | The client registered at your provider; redirect URL `https://<mindon>/api/auth/sso/callback` |
+| `MINDON_OIDC_NAME` | `single sign-on` | Button text: "Sign in with …" |
+| `MINDON_OIDC_SIGNUP_ROLE` | – | `viewer`, `editor` or `admin` to create accounts for new people on first sign-in; empty means only existing users (matched by verified email) can use SSO |
+| `MINDON_OIDC_DISABLE_PASSWORD` | `false` | Hide the password form (`/?password=1` still shows it, so you can't lock yourself out) |
 
-Agent variables: `HUB_URL`, `TOKEN` (first start only), `KEY_FILE` (default `/var/lib/mindon-agent/key`), `DOCKER_SOCKET`, `INSECURE=true` to allow a hub without HTTPS, `DISABLE_ACTIONS=true` to refuse container actions and shells on that machine.
+Agent variables: `HUB_URL`, `TOKEN` (first start only), `KEY_FILE` (default `/var/lib/mindon-agent/key`), `DOCKER_SOCKET`, `INSECURE=true` to allow a hub without HTTPS, `DISABLE_ACTIONS=true` to refuse container actions and shells on that machine, `DISABLE_UPDATE=true` to refuse self-updates (agents in a container never self-update; pull a new image instead).
 
 Log storage (retention, default 7 days, and a daily size cap, default 500 MB) is set in **Settings → Log storage**; stored logs live in `/data/logs/YYYY-MM-DD.db`.
 
@@ -135,6 +149,32 @@ Log storage (retention, default 7 days, and a daily size cap, default 500 MB) is
 - **Push monitors** give you a URL such as `https://mindon.example.com/push/abc123`. Call it from your job (`curl -fsS -m 10 --retry 3 <url>`); no call within the interval means down. Add `?status=down&msg=…` to report a failure yourself.
 - **Domain expiry** uses public RDAP (rdap.org), so it needs internet access; everything else works offline.
 - **Custom domains for status pages:** set the domain on the page, point DNS at your reverse proxy and forward it to Mindon with the original `Host` header. Mindon serves that page on `/`.
+
+### API, Prometheus and badges
+
+- **API keys:** Settings → API → New key. Send it as `Authorization: Bearer mdk_…`. A key has a role (viewer, editor, admin) capped at yours, an optional expiry, and can't change accounts, users or keys. The full API is described in OpenAPI 3.1 at `/api/openapi.json`.
+- **Prometheus:**
+
+  ```yaml
+  scrape_configs:
+    - job_name: mindon
+      authorization:
+        credentials: mdk_your_viewer_key
+      static_configs:
+        - targets: ["mindon.example.com:443"]
+      scheme: https
+  ```
+
+- **Badges** work for published status pages and the monitors on them:
+  `/api/public/badge/<page>` (overall), `/api/public/badge/<page>/<monitor id>` (status), add `?type=uptime&window=24h` or `?type=latency`, and `&label=…` to rename it.
+
+### Backups and restore
+
+A backup is one compressed SQLite file with everything except stored logs. Secrets inside stay encrypted, so **also keep `secret.key`** (or your `MINDON_SECRET`). Restoring checks the file, keeps the current database as `mindon.db.before-restore-<time>`, and restarts the hub in place. From the command line:
+
+```bash
+curl -H "Authorization: Bearer mdk_admin_key" -o mindon.db.gz https://mindon.example.com/api/backups/download
+```
 
 ### HTTPS and reverse proxies
 
@@ -172,7 +212,7 @@ Traefik needs no special settings; WebSockets work out of the box.
 
 **Podman?** Point `MINDON_DOCKER_SOCKET` / `DOCKER_SOCKET` at Podman's Docker-compatible socket.
 
-**How much does it use?** Measured on a 4-core VM: the hub idles at about 46 MiB of RAM with the local host and one remote agent, the agent at about 5 MiB. The hub image is about 33 MB and the agent image about 11 MB. Stored logs take roughly 160 bytes per line on disk, including the search index.
+**How much does it use?** Measured on a 4-core VM: the hub idles at about 46 MiB of RAM with the local host and one remote agent, the agent at about 5 MiB. The hub image is about 39 MB and the agent image about 11 MB. Stored logs take roughly 160 bytes per line on disk, including the search index.
 
 **How do I remove a server?** Server page → ⋯ → Remove server. This revokes its agent key immediately.
 
@@ -199,7 +239,7 @@ Layout: `cmd/hub` and `cmd/agent` are the two binaries; `internal/agent` holds t
 2. ✅ Logs: live tail, search, optional storage with retention, log alerts, container actions and shell
 3. ✅ Uptime checks, notifications (Discord, Telegram, ntfy, Gotify, Slack, email, webhooks), public status pages
 4. ✅ Alert rules and incidents: one timeline that links metrics, container events, logs and checks, with a likely cause
-5. Polish: roles, 2FA, OIDC, API keys, backups, Prometheus endpoint, PWA
+5. ✅ Polish: roles, 2FA, single sign-on, API keys and OpenAPI, backups, Prometheus endpoint, badges, agent self-update, phone layouts and PWA
 
 ## License
 

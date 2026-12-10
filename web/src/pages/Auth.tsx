@@ -1,10 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { KeyRound } from "lucide-react";
 import { useState } from "react";
 import { LogoMark } from "../components/Logo";
 import { Button } from "../components/ui";
+import { t } from "../i18n";
 import { api, setCsrf } from "../lib/api";
 import { keys } from "../lib/queries";
-import type { Me } from "../lib/types";
+import type { Me, SetupStatus } from "../lib/types";
 
 const input =
   "h-12 w-full rounded-lg border border-border bg-input px-4 text-[16px] outline-none placeholder:text-[#71717a] focus:border-accent";
@@ -24,20 +26,36 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
   );
 }
 
+function ErrorText({ error }: { error: string }) {
+  if (!error) return null;
+  return (
+    <p role="alert" className="text-sm text-bad">
+      {error}
+    </p>
+  );
+}
+
+type LoginAnswer = Me | { totpRequired: true; ticket: string };
+
+/** Posts credentials; on a complete sign-in it stores the session. */
 function useAuthSubmit(path: string) {
   const qc = useQueryClient();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  async function submit(body: Record<string, string>) {
+  async function submit(body: Record<string, string>): Promise<LoginAnswer | null> {
     setError("");
     setBusy(true);
     try {
-      const me = await api<Me>(path, { method: "POST", body });
-      setCsrf(me.csrf);
-      qc.setQueryData(keys.me, me);
-      qc.setQueryData(keys.setup, { needsSetup: false, demo: me.demo });
+      const res = await api<LoginAnswer>(path, { method: "POST", body });
+      if ("csrf" in res) {
+        setCsrf(res.csrf);
+        qc.setQueryData(keys.me, res);
+        qc.setQueryData<SetupStatus | undefined>(keys.setup, (old) => ({ ...old, needsSetup: false, demo: res.demo }));
+      }
+      return res;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      setError(e instanceof Error ? e.message : t("auth.failed"));
+      return null;
     } finally {
       setBusy(false);
     }
@@ -51,7 +69,7 @@ export function SetupPage() {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   return (
-    <Shell title="Welcome to Mindon" subtitle="Create the admin account. The server this runs on is already being monitored.">
+    <Shell title={t("auth.setupTitle")} subtitle={t("auth.setupSubtitle")}>
       <form
         className="space-y-5"
         onSubmit={(e) => {
@@ -60,60 +78,133 @@ export function SetupPage() {
         }}
       >
         <label className="block">
-          <span className="mb-2 block text-[15px]">Name</span>
+          <span className="mb-2 block text-[15px]">{t("auth.name")}</span>
           <input className={input} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada" />
         </label>
         <label className="block">
-          <span className="mb-2 block text-[15px]">Email</span>
+          <span className="mb-2 block text-[15px]">{t("auth.email")}</span>
           <input className={input} type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
         <label className="block">
-          <span className="mb-2 block text-[15px]">Password</span>
+          <span className="mb-2 block text-[15px]">{t("auth.password")}</span>
           <input className={input} type="password" required minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          <span className="mt-1.5 block text-sm text-muted">At least 8 characters.</span>
+          <span className="mt-1.5 block text-sm text-muted">{t("auth.passwordHint")}</span>
         </label>
-        {error && (
-          <p role="alert" className="text-sm text-bad">
-            {error}
-          </p>
-        )}
+        <ErrorText error={error} />
         <Button type="submit" variant="primary" className="h-12 w-full text-[16px]" disabled={busy}>
-          {busy ? "Creating account…" : "Create admin account"}
+          {busy ? t("auth.creating") : t("auth.createAdmin")}
         </Button>
       </form>
     </Shell>
   );
 }
 
-export function LoginPage({ demo }: { demo: boolean }) {
+/** Reads (and clears) a single sign-on error the hub put in the URL. */
+function takeSsoError(): string {
+  const u = new URL(location.href);
+  const msg = u.searchParams.get("sso_error") ?? "";
+  if (msg) {
+    u.searchParams.delete("sso_error");
+    history.replaceState(null, "", u.pathname + u.search + u.hash);
+  }
+  return msg;
+}
+
+export function LoginPage({ status }: { status: SetupStatus }) {
+  const demo = status.demo;
   const { error, busy, submit } = useAuthSubmit("/api/auth/login");
   const [email, setEmail] = useState(demo ? "demo@mindon.local" : "");
   const [password, setPassword] = useState(demo ? "mindon-demo" : "");
+  const [ticket, setTicket] = useState("");
+  const [ssoError] = useState(takeSsoError);
+  const [showPassword, setShowPassword] = useState(!status.sso?.passwordHidden || new URLSearchParams(location.search).has("password"));
+
+  if (ticket) return <TotpStep ticket={ticket} onBack={() => setTicket("")} />;
+
   return (
-    <Shell title="Sign in to Mindon" subtitle={demo ? "Demo mode: the fields are filled in for you." : "Welcome back."}>
+    <Shell title={t("auth.signInTitle")} subtitle={demo ? t("auth.demoHint") : t("auth.welcomeBack")}>
+      {status.sso && (
+        <div className="space-y-5">
+          <a
+            href="/api/auth/sso/start"
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-accent text-[16px] font-medium text-bg hover:bg-[#93c5fd] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <KeyRound size={18} aria-hidden /> {t("auth.sso", { name: status.sso.name })}
+          </a>
+          <ErrorText error={ssoError} />
+          {showPassword ? (
+            <div className="flex items-center gap-3 text-sm text-muted" aria-hidden>
+              <span className="h-px flex-1 bg-divider" /> {t("auth.or")} <span className="h-px flex-1 bg-divider" />
+            </div>
+          ) : (
+            <button type="button" className="w-full text-center text-sm text-link hover:underline" onClick={() => setShowPassword(true)}>
+              {t("auth.usePassword")}
+            </button>
+          )}
+        </div>
+      )}
+      {showPassword && (
+        <form
+          className={status.sso ? "mt-5 space-y-5" : "space-y-5"}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const res = await submit({ email, password });
+            if (res && "totpRequired" in res) setTicket(res.ticket);
+          }}
+        >
+          <label className="block">
+            <span className="mb-2 block text-[15px]">{t("auth.email")}</span>
+            <input className={input} type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className="mb-2 block text-[15px]">{t("auth.password")}</span>
+            <input className={input} type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          </label>
+          <ErrorText error={error} />
+          {!status.sso && <ErrorText error={ssoError} />}
+          <Button type="submit" variant={status.sso ? "secondary" : "primary"} className="h-12 w-full text-[16px]" disabled={busy}>
+            {busy ? t("auth.signingIn") : t("auth.signIn")}
+          </Button>
+        </form>
+      )}
+    </Shell>
+  );
+}
+
+function TotpStep({ ticket, onBack }: { ticket: string; onBack: () => void }) {
+  const { error, busy, submit } = useAuthSubmit("/api/auth/login/totp");
+  const [code, setCode] = useState("");
+  return (
+    <Shell title={t("auth.totpTitle")} subtitle={t("auth.totpSubtitle")}>
       <form
         className="space-y-5"
         onSubmit={(e) => {
           e.preventDefault();
-          submit({ email, password });
+          submit({ ticket, code });
         }}
       >
         <label className="block">
-          <span className="mb-2 block text-[15px]">Email</span>
-          <input className={input} type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <span className="mb-2 block text-[15px]">{t("auth.code")}</span>
+          <input
+            className={`${input} font-mono tracking-[0.2em]`}
+            required
+            autoFocus
+            autoComplete="one-time-code"
+            inputMode="text"
+            maxLength={20}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder="123456"
+          />
+          <span className="mt-1.5 block text-sm text-muted">{t("auth.codeHint")}</span>
         </label>
-        <label className="block">
-          <span className="mb-2 block text-[15px]">Password</span>
-          <input className={input} type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        {error && (
-          <p role="alert" className="text-sm text-bad">
-            {error}
-          </p>
-        )}
+        <ErrorText error={error} />
         <Button type="submit" variant="primary" className="h-12 w-full text-[16px]" disabled={busy}>
-          {busy ? "Signing in…" : "Sign in"}
+          {busy ? t("auth.verifying") : t("auth.verify")}
         </Button>
+        <button type="button" className="w-full text-center text-sm text-link hover:underline" onClick={onBack}>
+          {t("auth.back")}
+        </button>
       </form>
     </Shell>
   );

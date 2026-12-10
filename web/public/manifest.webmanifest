@@ -1,0 +1,22 @@
+{
+  "name": "Mindon",
+  "short_name": "Mindon",
+  "description": "Metrics, logs, uptime and incidents for your servers, in one place.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0b",
+  "theme_color": "#0a0a0b",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Incidents", "url": "/incidents" },
+    { "name": "Logs", "url": "/logs" },
+    { "name": "Monitors", "url": "/monitors" }
+  ]
+}

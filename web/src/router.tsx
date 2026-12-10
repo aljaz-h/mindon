@@ -6,7 +6,7 @@ import { AddServerProvider } from "./components/AddServer";
 import { useMe, useSetupStatus } from "./components/auth";
 import { CommandPaletteProvider } from "./components/CommandPalette";
 import { LogoMark } from "./components/Logo";
-import { Sidebar } from "./components/Sidebar";
+import { MobileBar, Sidebar } from "./components/Sidebar";
 import { ErrorBox } from "./components/ui";
 import { live } from "./lib/live";
 import { LoginPage, SetupPage } from "./pages/Auth";
@@ -19,7 +19,7 @@ import { MonitorsPage } from "./pages/Monitors";
 import { OverviewPage } from "./pages/Overview";
 import { ServerDetailPage } from "./pages/ServerDetail";
 import { ServersPage } from "./pages/Servers";
-import { SettingsPage } from "./pages/Settings";
+import { SettingsPage, settingsTabs, type SettingsTab } from "./pages/Settings";
 import { PublicStatusPage, customDomainSlug } from "./pages/PublicStatus";
 import { StatusPageEditor, StatusPagesPage } from "./pages/StatusPages";
 
@@ -43,9 +43,10 @@ function Shell() {
   return (
     <CommandPaletteProvider>
       <AddServerProvider>
+        <MobileBar />
         <div className="flex min-h-full">
           <Sidebar compact={fullBleed} />
-          <main className={clsx("min-w-0 flex-1", !fullBleed && "px-6 py-8 lg:px-12 lg:py-10")}>
+          <main className={clsx("min-w-0 flex-1", !fullBleed && "px-4 py-6 sm:px-6 sm:py-8 lg:px-12 lg:py-10")}>
             {fullBleed ? (
               <Outlet />
             ) : (
@@ -84,7 +85,7 @@ function AppRoot() {
   }
   if (!setup.data || me.isLoading) return <Splash />;
   if (setup.data.needsSetup) return <SetupPage />;
-  if (!me.data) return <LoginPage demo={setup.data.demo} />;
+  if (!me.data) return <LoginPage status={setup.data} />;
   return <Shell />;
 }
 
@@ -94,14 +95,29 @@ const overviewRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", 
 const serversRoute = createRoute({ getParentRoute: () => rootRoute, path: "/servers", component: ServersPage });
 const serverRoute = createRoute({ getParentRoute: () => rootRoute, path: "/servers/$id", component: ServerDetailPage });
 const containersRoute = createRoute({ getParentRoute: () => rootRoute, path: "/containers", component: ContainersPage });
-const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: SettingsPage });
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings",
+  validateSearch: (s: Record<string, unknown>): { tab?: SettingsTab } => (settingsTabs.includes(s.tab as SettingsTab) ? { tab: s.tab as SettingsTab } : {}),
+  component: SettingsRouteView,
+});
+
+function SettingsRouteView() {
+  const { tab } = settingsRoute.useSearch();
+  return <SettingsPage tab={tab ?? "account"} />;
+}
 const logsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/logs",
   validateSearch: (s: Record<string, unknown>): { c?: string } => (typeof s.c === "string" || typeof s.c === "number" ? { c: String(s.c) } : {}),
   component: LogsPage,
 });
-const monitorsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/monitors", component: MonitorsPage });
+const monitorsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/monitors",
+  validateSearch: (s: Record<string, unknown>): { new?: boolean } => (s.new === true || s.new === "1" || s.new === 1 ? { new: true } : {}),
+  component: MonitorsPage,
+});
 const monitorRoute = createRoute({ getParentRoute: () => rootRoute, path: "/monitors/$id", component: MonitorDetailPage });
 const incidentsRoute = createRoute({
   getParentRoute: () => rootRoute,

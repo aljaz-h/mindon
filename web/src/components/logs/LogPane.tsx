@@ -466,13 +466,13 @@ function LogList({
 const Row = memo(function Row({ e, open, onToggle, highlight }: { e: Entry; open: boolean; onToggle: (id: number) => void; highlight: RegExp | null }) {
   const json = open ? prettyJSON(e.msg) : null;
   return (
-    <div className={clsx("group px-7 font-mono text-[14px] leading-6", e.level === "error" && "bg-bad/[0.07]")}>
-      <button type="button" onClick={() => onToggle(e.id)} aria-expanded={open} className="flex w-full gap-5 py-[3px] text-left hover:bg-white/[0.02]">
-        <time dateTime={new Date(e.ts).toISOString()} title={new Date(e.ts).toLocaleString()} className="w-[104px] shrink-0 text-muted">
+    <div className={clsx("group px-4 font-mono text-[13px] leading-6 md:px-7 md:text-[14px]", e.level === "error" && "bg-bad/[0.07]")}>
+      <button type="button" onClick={() => onToggle(e.id)} aria-expanded={open} className="flex w-full flex-wrap gap-x-3 py-[3px] text-left hover:bg-white/[0.02] md:flex-nowrap md:gap-5">
+        <time dateTime={new Date(e.ts).toISOString()} title={new Date(e.ts).toLocaleString()} className="shrink-0 text-muted md:w-[104px]">
           {clock(e.ts)}
         </time>
-        <span className={clsx("w-[52px] shrink-0 uppercase", levelText[e.level])}>{e.level || (e.stream === "err" ? "err" : "")}</span>
-        <span className="min-w-0 flex-1 whitespace-pre-wrap break-all text-text">
+        <span className={clsx("shrink-0 uppercase md:w-[52px]", levelText[e.level])}>{e.level || (e.stream === "err" ? "err" : "")}</span>
+        <span className="min-w-0 flex-1 basis-full whitespace-pre-wrap break-all text-text md:basis-auto">
           <Hl text={e.msg} re={highlight} />
           {e.cont.length > 0 &&
             (open || e.cont.length <= 6 ? (

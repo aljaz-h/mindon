@@ -132,3 +132,35 @@ Choices made where the spec left room, following its rule: pick the simpler opti
 
 **Retention:** resolved incidents and alerts are kept 90 days.
 
+
+## Phase 5
+
+**Three roles, checked on the server.** Admin (everything), editor (monitors, rules, status pages, incidents, silences), viewer (read-only). The UI hides what a role can't do, but every write route has its own role check. There is always at least one admin: demoting or removing the last one is refused.
+
+**TOTP is RFC 6238 with the usual settings** (SHA-1, 6 digits, 30 s, ±1 step for clock drift), because that is what every authenticator app supports. A used step is remembered per user so a code can't be replayed. Login with 2FA is two calls: the password returns a short-lived ticket (5 minutes, 5 tries), the code redeems it. Recovery codes are 10 single-use codes, stored as SHA-256 hashes; turning 2FA off or making new codes needs the password (or, for SSO users, a current code).
+
+**Single sign-on is OIDC authorization code with PKCE, and nothing more.** No library: discovery, a state cookie with nonce and PKCE verifier, the code exchange. The ID token comes straight from the token endpoint over TLS, so its signature isn't checked (allowed by OIDC Core 3.1.3.7); issuer, audience, expiry and nonce are. Users are matched by `iss|sub`, or on first sign-in by a *verified* email; new people get an account only if `MINDON_OIDC_SIGNUP_ROLE` is set. SSO sign-ins skip Mindon's own 2FA: the provider is responsible for that. Hiding the password form is cosmetic (`/?password=1`), so a broken provider never locks the admin out.
+
+**API keys are bearer tokens with a role.** `mdk_` + 32 random bytes, stored as SHA-256, shown once. A key's role is the lower of its own and its owner's (demoting a user lowers their keys), it may expire, and it can't touch accounts, users, keys, restores or restarts, so a leaked key can't make itself permanent. Keys skip CSRF (no cookie, nothing to forge).
+
+**The OpenAPI spec is generated from a route table, and a test keeps them equal.** Every chi route must appear in the table and every table entry must exist in the router; request and response schemas come from the Go types by reflection. Hand-written specs drift; this one can't.
+
+**`/metrics` needs a key unless you say otherwise.** Host names, container names and monitor URLs are useful to an attacker, so the endpoint is behind an API key by default; `MINDON_METRICS_PUBLIC=true` is for a trusted network. Metrics come from the in-memory snapshots, so a scrape never touches the database except for uptime.
+
+**Badges only for monitors on a published status page.** A badge is a public URL; limiting it to what a public page already shows means it never leaks a private monitor.
+
+**Backups are `VACUUM INTO`, gzipped.** It produces a consistent copy while the hub keeps writing, without stopping anything. Stored logs are left out (they're big, per-day files, and easy to lose) and so is `secret.key`, which belongs in a different place than the data it protects. Scheduled backups go to a folder or an S3-compatible bucket and prune only files named `mindon-*.db.gz`, so pointing it at a shared folder is safe.
+
+**S3 with a hand-written SigV4 signer** (~150 lines, tested against AWS's published vectors) instead of the AWS SDK, which would add several MB to the image for three calls (PUT, LIST, DELETE).
+
+**Restore is staged, then applied at start.** An uploaded backup is checked (it must be a Mindon database whose migrations this version knows) and saved as `restore-pending.db`; on the next start, before the store opens, the current database is moved aside as `mindon.db.before-restore-<time>` and the backup takes its place. "Restart now" re-executes the hub binary in place (`exec`), so it works the same in Docker, systemd or a terminal, and nothing runs against a half-replaced database.
+
+**Update notices are a daily GitHub request, quiet on failure.** Mindon is meant to work offline, so a failed check is not an error, and `MINDON_UPDATE_CHECK=false` turns it off. Demo mode never checks.
+
+**Agent self-update is narrow on purpose.** The hub sends a URL and a SHA-256 from the release's `SHA256SUMS`; the agent accepts only this project's GitHub release URLs, only newer versions, checks the hash, runs the new binary's `-version`, swaps it atomically and exits for systemd to restart it. Agents in a container refuse (the image is the unit of update there), as does any agent with `DISABLE_UPDATE=true`. The hub only offers it to agents that advertise the `update` feature.
+
+**PWA without a service worker.** A manifest and icons make "Add to home screen" open Mindon full-screen. A service worker would cache the app shell, but stale assets after an upgrade and a cached login page cost more than offline access to a monitoring tool, which needs the hub anyway.
+
+**i18n is a tiny `t()` with an English catalogue,** not a library: keys grouped by screen, `{name}` placeholders, plurals via `Intl.PluralRules`. The shell, sign-in, settings, palette and every new screen use it; older screens move over as they are touched. Adding a language is one catalogue file and `addCatalog`.
+
+**Phones get one pane at a time.** Below 768 px the sidebar becomes a drawer behind a top bar with search, the logs page shows either the container list or one log pane, and log rows put time and level above the message.

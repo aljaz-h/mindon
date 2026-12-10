@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, api, setCsrf } from "../lib/api";
 import { keys } from "../lib/queries";
-import type { Me } from "../lib/types";
+import type { Me, SetupStatus } from "../lib/types";
 
 /** The signed-in user, or null when signed out. */
 export function useMe() {
@@ -24,7 +24,7 @@ export function useMe() {
 export function useSetupStatus() {
   return useQuery({
     queryKey: keys.setup,
-    queryFn: () => api<{ needsSetup: boolean; demo: boolean }>("/api/setup"),
+    queryFn: () => api<SetupStatus>("/api/setup"),
     staleTime: Infinity,
   });
 }

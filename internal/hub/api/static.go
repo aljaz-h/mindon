@@ -2,6 +2,7 @@ package api
 
 import (
 	"io/fs"
+	"mime"
 	"net/http"
 	"path"
 	"strings"
@@ -10,6 +11,11 @@ import (
 const notBuilt = `<!doctype html><meta charset="utf-8"><title>Mindon</title>
 <body style="background:#0a0a0b;color:#f4f4f5;font-family:system-ui;padding:3rem">
 <h1>Mindon is running</h1><p>The web app was not built into this binary. Run <code>make web</code> and rebuild.</p>`
+
+func init() {
+	// Not in Go's built-in table; browsers want it for the PWA manifest.
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
 
 // static serves the embedded single-page app. Unknown paths get index.html
 // so client-side routes work on reload.

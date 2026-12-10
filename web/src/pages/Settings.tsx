@@ -1,83 +1,108 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { useMe } from "../components/auth";
+import { useNavigate } from "@tanstack/react-router";
+import { clsx } from "clsx";
+import { canManage, useMe, useSetupStatus } from "../components/auth";
 import { AuditCard, LogAlertsCard, LogStorageCard } from "../components/LogSettings";
 import { ChannelsCard } from "../components/monitors/Channels";
 import { PageHeader } from "../components/PageHeader";
-import { Button, Card, CardHeader, Kbd, StatusDot } from "../components/ui";
-import { api } from "../lib/api";
-import { timeAgo } from "../lib/format";
-import { useNow } from "../lib/hooks";
-import { useOverview } from "../lib/queries";
+import { AboutCard, AgentsCard } from "../components/settings/About";
+import { AccountCard, ApiKeysCard, TwoFactorCard } from "../components/settings/Account";
+import { BackupsCard } from "../components/settings/Backups";
+import { UsersCard } from "../components/settings/Users";
+import { Card, CardHeader, Kbd } from "../components/ui";
+import { t, type MessageKey } from "../i18n";
 
-export function SettingsPage() {
+export const settingsTabs = ["account", "users", "notifications", "logs", "backups", "agents", "api", "audit", "about"] as const;
+export type SettingsTab = (typeof settingsTabs)[number];
+const adminOnly: SettingsTab[] = ["users", "backups", "audit"];
+
+function Shortcuts() {
+  const rows: [string[], string][] = [
+    [["⌘K", "Ctrl K"], "Search, jump anywhere and run actions"],
+    [["g", "o"], "Go to overview"],
+    [["g", "s"], "Go to servers"],
+    [["g", "c"], "Go to containers"],
+    [["g", "l"], "Go to logs"],
+    [["g", "m"], "Go to monitors"],
+    [["g", "i"], "Go to incidents"],
+    [["/"], "Search the focused log pane"],
+  ];
+  return (
+    <Card>
+      <CardHeader title="Keyboard shortcuts" />
+      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 px-6 pb-6 text-[15px]">
+        {rows.map(([k, label]) => (
+          <div key={label} className="contents">
+            <dt>
+              {k[0] === "⌘K" ? (
+                <>
+                  <Kbd>⌘K</Kbd> / <Kbd>Ctrl K</Kbd>
+                </>
+              ) : (
+                k.map((x) => (
+                  <span key={x}>
+                    <Kbd>{x}</Kbd>{" "}
+                  </span>
+                ))
+              )}
+            </dt>
+            <dd className="text-muted">{label}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
+  );
+}
+
+export function SettingsPage({ tab }: { tab: SettingsTab }) {
   const me = useMe();
-  const qc = useQueryClient();
-  const overview = useOverview();
-  const now = useNow(5000);
-  const u = me.data?.user;
+  const setup = useSetupStatus();
+  const navigate = useNavigate();
+  const admin = canManage(me.data);
+  const tabs = settingsTabs.filter((x) => admin || !adminOnly.includes(x));
+  const active = tabs.includes(tab) ? tab : "account";
   return (
     <>
-      <PageHeader title="Settings" actions={false} />
-      <div className="grid max-w-4xl gap-6">
-        <Card>
-          <CardHeader title="Account" />
-          <div className="flex items-center justify-between gap-4 px-6 pb-6">
-            <div>
-              <p className="font-medium">{u?.name || u?.email}</p>
-              <p className="text-sm text-muted">
-                {u?.email} · {u?.role}
-              </p>
-            </div>
-            <Button
-              onClick={async () => {
-                await api("/api/auth/logout", { method: "POST" }).catch(() => {});
-                qc.clear();
-                location.href = "/";
-              }}
-            >
-              Sign out
-            </Button>
-          </div>
-        </Card>
-        <Card>
-          <CardHeader title="Agents" right="Remove a server to revoke its key" />
-          <ul className="px-6 pb-4">
-            {overview.data?.systems.map((s) => (
-              <li key={s.id} className="flex items-center gap-3 border-t border-divider py-3 first:border-t-0">
-                <StatusDot level={s.status === "online" ? "ok" : s.status === "pending" ? "warn" : "idle"} />
-                <Link to="/servers/$id" params={{ id: s.id }} className="font-medium hover:underline">
-                  {s.name}
-                </Link>
-                <span className="text-sm text-muted">{s.isLocal ? "built-in agent" : s.agentVersion ? `agent v${s.agentVersion}` : "not enrolled yet"}</span>
-                <span className="ml-auto text-sm text-muted">{s.status === "online" ? "connected" : s.lastSeenAt ? `seen ${timeAgo(s.lastSeenAt, now)}` : s.status}</span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-        <ChannelsCard />
-        <LogStorageCard />
-        <LogAlertsCard />
-        <AuditCard />
-        <Card>
-          <CardHeader title="Keyboard shortcuts" />
-          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 px-6 pb-6 text-[15px]">
-            <dt><Kbd>⌘K</Kbd> / <Kbd>Ctrl K</Kbd></dt>
-            <dd className="text-muted">Search and jump anywhere</dd>
-            <dt><Kbd>g</Kbd> <Kbd>o</Kbd></dt>
-            <dd className="text-muted">Go to overview</dd>
-            <dt><Kbd>g</Kbd> <Kbd>s</Kbd></dt>
-            <dd className="text-muted">Go to servers</dd>
-            <dt><Kbd>g</Kbd> <Kbd>c</Kbd></dt>
-            <dd className="text-muted">Go to containers</dd>
-            <dt><Kbd>g</Kbd> <Kbd>l</Kbd></dt>
-            <dd className="text-muted">Go to logs</dd>
-            <dt><Kbd>g</Kbd> <Kbd>m</Kbd></dt>
-            <dd className="text-muted">Go to monitors</dd>
-            <dt><Kbd>/</Kbd></dt>
-            <dd className="text-muted">Search the focused log pane</dd>
-          </dl>
-        </Card>
+      <PageHeader title={t("settings.title")} actions={false} />
+      <div role="tablist" aria-label={t("settings.title")} className="-mx-1 mb-6 flex gap-1 overflow-x-auto border-b border-divider px-1">
+        {tabs.map((x) => (
+          <button
+            key={x}
+            type="button"
+            role="tab"
+            id={`settings-tab-${x}`}
+            aria-selected={active === x}
+            aria-controls="settings-panel"
+            onClick={() => navigate({ to: "/settings", search: x === "account" ? {} : { tab: x } })}
+            className={clsx(
+              "-mb-px shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-[15px]",
+              active === x ? "border-accent font-medium text-text" : "border-transparent text-muted hover:text-text",
+            )}
+          >
+            {t(`settings.tab.${x}` as MessageKey)}
+          </button>
+        ))}
+      </div>
+      <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${active}`} className="grid max-w-5xl gap-6">
+        {active === "account" && (
+          <>
+            <AccountCard />
+            <TwoFactorCard />
+            <Shortcuts />
+          </>
+        )}
+        {active === "users" && <UsersCard sso={!!setup.data?.sso} />}
+        {active === "notifications" && <ChannelsCard />}
+        {active === "logs" && (
+          <>
+            <LogStorageCard />
+            <LogAlertsCard />
+          </>
+        )}
+        {active === "backups" && <BackupsCard />}
+        {active === "agents" && <AgentsCard />}
+        {active === "api" && <ApiKeysCard />}
+        {active === "audit" && <AuditCard />}
+        {active === "about" && <AboutCard />}
       </div>
     </>
   );

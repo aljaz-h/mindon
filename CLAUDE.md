@@ -4,7 +4,7 @@ Mindon is a self-hosted monitoring app replacing Beszel (metrics), Dozzle (Docke
 
 ## Status
 
-Phase 1 (hub, local agent, remote agents, live metrics), Phase 2 (logs, stored search, log alerts, container actions and shell), Phase 3 (monitors, notifications, status pages) and Phase 4 (alert rules, incidents, correlation) are done. See `CHANGELOG.md`. Work one phase at a time; finish each completely (code, tests, docs, Docker image, CHANGELOG entry), check the phase's "done when", then stop and summarise.
+Phase 1 (hub, local agent, remote agents, live metrics), Phase 2 (logs, stored search, log alerts, container actions and shell), Phase 3 (monitors, notifications, status pages), Phase 4 (alert rules, incidents, correlation) and Phase 5 (roles, 2FA, SSO, API keys, OpenAPI, /metrics, badges, backups, updates, mobile, PWA, i18n) are done. See `CHANGELOG.md`. Work one phase at a time; finish each completely (code, tests, docs, Docker image, CHANGELOG entry), check the phase's "done when", then stop and summarise.
 
 ## Commands
 
@@ -33,8 +33,13 @@ Phase 1 (hub, local agent, remote agents, live metrics), Phase 2 (logs, stored s
 - `internal/hub/rules`: threshold rules evaluated every 10 s over ingest snapshots and monitor state (pending → firing → resolved), default rules, monitor down/up hook
 - `internal/hub/incidents`: alert manager (grouping, silences, quiet hours, flapping, one notification per incident), correlator (timeline from 15 min before) and likely-cause rules
 - `internal/hub/notify`: notification channels (Discord, Slack, Telegram, ntfy, Gotify, SMTP, webhook) and the async notifier with retries
+- `internal/hub/auth`: password hashing, TOTP and recovery codes; `internal/hub/api/oidc.go` is single sign-on, `accounts.go` users, 2FA and API keys
+- `internal/hub/api/openapi.go`: route table + reflected schemas for `/api/openapi.json`; `openapi_test.go` fails when a route is missing, so add new routes there
+- `internal/hub/backup`: snapshots (`VACUUM INTO`), folder/S3 targets (own SigV4), schedule, staged restore applied at start
+- `internal/hub/update`: daily GitHub release check and agent binary lookup; `internal/agent/update.go` is the agent side of `agent.update`
 - `internal/hub/secretbox`: AES-GCM sealing of stored secrets with `MINDON_SECRET`
 - `internal/hub/demo`: fake systems for `--demo` (monitors answered by `FakeCheck`, never the network)
+- `web/src/i18n`: `t()` and the English catalogue (`en.ts`); use it for new UI strings
 - `web/`: React 19 + TS + Vite + Tailwind v4 + TanStack Router/Query + uPlot + cmdk + Radix; built into `web/dist` and embedded via `web/embed.go`
 
 ## Conventions
@@ -52,7 +57,7 @@ Phase 1 (hub, local agent, remote agents, live metrics), Phase 2 (logs, stored s
 
 **Phase 4, rules and incidents (done).** Threshold rules with "for" duration on all or specific systems/containers/monitors; flap detection; group related alerts within 2 minutes into one incident; silences, acknowledgements, quiet hours. Correlator: on incident open, collect from 15 min before to now for the linked monitor, container and host: metric threshold crossings, container events (die, OOM, restart, health), stored error log lines, alert firings → `incident_events`. Rule-based likely cause with evidence: OOMKilled/exit 137 + memory near limit → memory limit; disk ≥ 98% → disk full; stopped + no restart → crashed; TLS error → certificate; DNS failure → DNS. Incident timeline screen per the mockup (source chips, inline log snippets, likely cause, memory sparkline with marker, linked items, notifications). Red incident banner on the overview. Done when: killing a test container with a memory hog produces one incident with memory climb, OOM event, log line, failed check, and "Container hit its memory limit".
 
-**Phase 5, polish.** ⌘K actions, roles (admin/editor/viewer), TOTP 2FA, optional OIDC, API keys, REST API with OpenAPI spec, DB export/import and scheduled backups (folder or S3), Prometheus `/metrics`, status badges, agent self-update (`agent.update`), hub update notice, mobile layouts, PWA manifest, i18n-ready strings.
+**Phase 5, polish (done).** ⌘K actions, roles (admin/editor/viewer), TOTP 2FA, optional OIDC, API keys, REST API with OpenAPI spec, DB export/import and scheduled backups (folder or S3), Prometheus `/metrics`, status badges, agent self-update (`agent.update`), hub update notice, mobile layouts, PWA manifest, i18n-ready strings.
 
 ## Design tokens (dark)
 

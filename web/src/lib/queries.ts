@@ -1,6 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type {
+  ApiKey,
+  BackupRun,
+  BackupSettings,
+  UpdateInfo,
+  User,
   Alert,
   AlertRule,
   AuditEntry,
@@ -30,6 +35,11 @@ import type {
 } from "./types";
 
 export const keys = {
+  users: ["users"] as const,
+  apiKeys: (all: boolean) => ["api-keys", all] as const,
+  twoFactor: ["2fa"] as const,
+  backups: ["backups"] as const,
+  updates: ["updates"] as const,
   me: ["me"] as const,
   setup: ["setup"] as const,
   overview: ["overview"] as const,
@@ -110,3 +120,28 @@ export const useHostSeries = (id: string, range: RangeName) =>
     refetchInterval: range === "1h" ? false : 60_000,
     placeholderData: (prev) => prev,
   });
+
+export function useUsers(enabled = true) {
+  return useQuery({ queryKey: keys.users, queryFn: () => api<User[]>("/api/users"), enabled });
+}
+
+export function useApiKeys(all = false) {
+  return useQuery({ queryKey: keys.apiKeys(all), queryFn: () => api<ApiKey[]>(`/api/api-keys${all ? "?all=1" : ""}`) });
+}
+
+export function useTwoFactor() {
+  return useQuery({ queryKey: keys.twoFactor, queryFn: () => api<{ enabled: boolean; recoveryLeft: number }>("/api/account/2fa") });
+}
+
+export function useBackups(enabled = true) {
+  return useQuery({
+    queryKey: keys.backups,
+    queryFn: () => api<{ settings: BackupSettings; runs: BackupRun[]; restartAvailable: boolean }>("/api/backups"),
+    enabled,
+  });
+}
+
+/** Release check; refreshed hourly (the hub itself checks daily). */
+export function useUpdates() {
+  return useQuery({ queryKey: keys.updates, queryFn: () => api<UpdateInfo>("/api/updates"), staleTime: 60 * 60 * 1000, refetchInterval: 60 * 60 * 1000 });
+}

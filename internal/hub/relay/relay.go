@@ -215,8 +215,20 @@ func (r *Relay) Subscribe(ctx context.Context, systemID string, req protocol.Log
 // Run performs a container action and waits for the agent's answer.
 func (r *Relay) Run(ctx context.Context, systemID string, req protocol.ActionRun, timeout time.Duration) (protocol.ActionResult, error) {
 	req.ID = newID()
+	return r.request(ctx, systemID, protocol.TypeActionRun, req.ID, req, timeout)
+}
+
+// Update asks an agent to replace itself and waits for its answer, which
+// comes just before it restarts.
+func (r *Relay) Update(ctx context.Context, systemID string, req protocol.AgentUpdate, timeout time.Duration) (protocol.ActionResult, error) {
+	req.ID = newID()
+	return r.request(ctx, systemID, protocol.TypeAgentUpdate, req.ID, req, timeout)
+}
+
+// request sends a message whose answer is an ActionResult with the same id.
+func (r *Relay) request(ctx context.Context, systemID, typ, id string, payload any, timeout time.Duration) (protocol.ActionResult, error) {
 	ch := make(chan protocol.ActionResult, 1)
-	key := systemID + "/" + req.ID
+	key := systemID + "/" + id
 	r.mu.Lock()
 	r.pending[key] = ch
 	r.mu.Unlock()
@@ -225,7 +237,7 @@ func (r *Relay) Run(ctx context.Context, systemID string, req protocol.ActionRun
 		delete(r.pending, key)
 		r.mu.Unlock()
 	}()
-	if err := r.send(ctx, systemID, protocol.TypeActionRun, req); err != nil {
+	if err := r.send(ctx, systemID, typ, payload); err != nil {
 		return protocol.ActionResult{}, err
 	}
 	t := time.NewTimer(timeout)

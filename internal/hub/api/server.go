@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/aljaz-h/mindon/internal/hub/auth"
+	"github.com/aljaz-h/mindon/internal/hub/backup"
 	"github.com/aljaz-h/mindon/internal/hub/config"
 	"github.com/aljaz-h/mindon/internal/hub/gateway"
 	"github.com/aljaz-h/mindon/internal/hub/incidents"
@@ -27,7 +28,9 @@ import (
 	"github.com/aljaz-h/mindon/internal/hub/monitor"
 	"github.com/aljaz-h/mindon/internal/hub/notify"
 	"github.com/aljaz-h/mindon/internal/hub/relay"
+	"github.com/aljaz-h/mindon/internal/hub/secretbox"
 	"github.com/aljaz-h/mindon/internal/hub/store"
+	"github.com/aljaz-h/mindon/internal/hub/update"
 )
 
 // Demo is implemented by the demo seeder; nil outside demo mode.
@@ -37,22 +40,30 @@ type Demo interface {
 
 // Server holds the API's dependencies.
 type Server struct {
-	Cfg        config.Config
-	Store      *store.Store
-	Ingest     *ingest.Service
-	Live       *live.Broker
-	Gateway    *gateway.Gateway
-	Relay      *relay.Relay
-	Logs       *logs.Service
-	Monitors   *monitor.Engine
-	Checker    *monitor.Checker
-	Notifier   *notify.Notifier
-	Incidents  *incidents.Manager
-	Log        *slog.Logger
-	Web        fs.FS // built web app; may be empty
-	InstallSh  []byte
-	Demo       Demo
+	Cfg       config.Config
+	Store     *store.Store
+	Ingest    *ingest.Service
+	Live      *live.Broker
+	Gateway   *gateway.Gateway
+	Relay     *relay.Relay
+	Logs      *logs.Service
+	Monitors  *monitor.Engine
+	Checker   *monitor.Checker
+	Notifier  *notify.Notifier
+	Incidents *incidents.Manager
+	Log       *slog.Logger
+	Web       fs.FS // built web app; may be empty
+	InstallSh []byte
+	Demo      Demo
+	Box       *secretbox.Box
+	Backups   *backup.Service
+	Updates   *update.Checker
+	// Restart stops the hub and starts it again in place; nil when the
+	// process cannot re-execute itself.
+	Restart    func()
 	loginLimit *auth.Limiter
+	tickets    ticketStore
+	oidc       *oidcClient
 	baseURL    atomic.Value // string: last URL a signed-in browser used
 }
 
@@ -69,6 +80,7 @@ func (s *Server) BaseURL() string {
 // Handler builds the HTTP handler.
 func (s *Server) Handler() http.Handler {
 	s.loginLimit = auth.NewLimiter(10, 5*time.Minute)
+	s.oidc = newOIDC(s.Cfg.OIDC)
 	r := chi.NewRouter()
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
@@ -79,22 +91,42 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/push/{token}", s.push)
 	r.Post("/push/{token}", s.push)
 	r.Get("/install.sh", s.installScript)
+	r.With(s.loadSession).Get("/metrics", s.metrics)
 
 	r.Route("/api", func(r chi.Router) {
 		r.Use(s.loadSession)
 		r.Use(requireJSONBody)
 		r.Get("/health", s.health)
+		r.Get("/openapi.json", s.openapi)
 		r.Get("/setup", s.setupStatus)
 		r.Post("/setup", s.setup)
 		r.Post("/auth/login", s.login)
+		r.Post("/auth/login/totp", s.loginTOTP)
+		r.Get("/auth/sso/start", s.ssoStart)
+		r.Get("/auth/sso/callback", s.ssoCallback)
 		r.Get("/public/status", s.publicStatusByDomain)
 		r.Get("/public/status/{slug}", s.publicStatusBySlug)
+		r.Get("/public/badge/{slug}", s.statusBadge)
+		r.Get("/public/badge/{slug}/{monitor}", s.statusBadge)
 
 		r.Group(func(r chi.Router) {
 			r.Use(requireAuth)
 			r.Use(requireCSRF)
 			r.Get("/auth/me", s.me)
 			r.Post("/auth/logout", s.logout)
+			r.Group(func(r chi.Router) {
+				r.Use(requireSession)
+				r.Put("/account", s.updateAccount)
+				r.Put("/account/password", s.changePassword)
+				r.Get("/account/2fa", s.twoFactorStatus)
+				r.Post("/account/2fa/setup", s.twoFactorSetup)
+				r.Post("/account/2fa/enable", s.twoFactorEnable)
+				r.Post("/account/2fa/disable", s.twoFactorDisable)
+				r.Post("/account/2fa/recovery", s.twoFactorRecovery)
+				r.Get("/api-keys", s.listAPIKeys)
+				r.Post("/api-keys", s.createAPIKey)
+				r.Delete("/api-keys/{id}", s.deleteAPIKey)
+			})
 			r.Get("/ws", s.browserWS)
 			r.Get("/overview", s.overview)
 			r.Get("/systems", s.listSystems)
@@ -121,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/incidents/{id}", s.getIncident)
 			r.Get("/alert-rules", s.listAlertRules)
 			r.Get("/silences", s.listSilences)
+			r.Get("/updates", s.updates)
 			r.Group(func(r chi.Router) {
 				r.Use(requireRole("admin", "editor"))
 				r.Post("/monitors", s.saveMonitor)
@@ -154,10 +187,22 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/channels/{id}/test", s.testChannel)
 				r.Delete("/channels/{id}", s.deleteChannel)
 				r.Put("/settings/quiet-hours", s.putQuietHours)
+				r.Get("/users", s.listUsers)
+				r.Post("/users", s.createUser)
+				r.Put("/users/{id}", s.updateUser)
+				r.Delete("/users/{id}", s.deleteUser)
+				r.Post("/users/{id}/reset", s.resetUser)
+				r.Get("/backups", s.getBackups)
+				r.Get("/backups/download", s.downloadBackup)
+				r.Put("/backups/settings", s.putBackupSettings)
+				r.Post("/backups/run", s.runBackup)
+				r.With(requireSession).Post("/backups/restore", s.restoreBackup)
+				r.With(requireSession).Post("/hub/restart", s.restartHub)
 			})
 			r.With(requireRole("admin", "editor")).Patch("/systems/{id}", s.updateSystem)
 			r.With(requireRole("admin")).Delete("/systems/{id}", s.deleteSystem)
 			r.With(requireRole("admin")).Put("/systems/{id}/settings", s.updateSystemSettings)
+			r.With(requireRole("admin")).Post("/systems/{id}/update", s.updateAgent)
 			r.With(requireRole("admin", "editor")).Patch("/containers/{id}", s.patchContainer)
 			r.With(requireRole("admin")).Post("/containers/{id}/actions", s.containerAction)
 			r.With(requireRole("admin")).Get("/containers/{id}/shell", s.containerShell)
@@ -198,6 +243,11 @@ func requireJSONBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodDelete {
 			ct := r.Header.Get("Content-Type")
+			// Backup uploads are binary; the session's CSRF token guards them.
+			if r.URL.Path == "/api/backups/restore" && (ct == "application/octet-stream" || ct == "application/gzip") {
+				next.ServeHTTP(w, r)
+				return
+			}
 			if !strings.HasPrefix(ct, "application/json") {
 				writeError(w, http.StatusUnsupportedMediaType, "send application/json")
 				return

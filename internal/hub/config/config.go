@@ -32,7 +32,29 @@ type Config struct {
 	LogLevel       string
 	Retention      store.Retention
 	Secret         []byte
+	OIDC           OIDC
+	// UpdateCheck asks GitHub once a day whether a newer release exists.
+	UpdateCheck bool
+	// MetricsPublic serves /metrics without an API key.
+	MetricsPublic bool
 }
+
+// OIDC configures optional single sign-on. It is on when Issuer is set.
+type OIDC struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	Name         string // button label
+	// SignupRole lets unknown people in with this role; empty means only
+	// existing accounts (matched by verified email) may use single sign-on.
+	SignupRole string
+	// DisablePassword hides the password form (admins can still use it at
+	// /login?password=1 in an emergency).
+	DisablePassword bool
+}
+
+// Enabled reports whether single sign-on is configured.
+func (o OIDC) Enabled() bool { return o.Issuer != "" && o.ClientID != "" }
 
 // Load parses flags (args without the program name) and MINDON_* variables.
 // Flags win over environment variables.
@@ -47,6 +69,16 @@ func Load(args []string) (Config, error) {
 		Demo:           envBool("MINDON_DEMO", false),
 		DisableActions: envBool("MINDON_DISABLE_ACTIONS", false),
 		Retention:      store.DefaultRetention,
+		UpdateCheck:    envBool("MINDON_UPDATE_CHECK", true),
+		MetricsPublic:  envBool("MINDON_METRICS_PUBLIC", false),
+		OIDC: OIDC{
+			Issuer:          strings.TrimRight(env("MINDON_OIDC_ISSUER", ""), "/"),
+			ClientID:        env("MINDON_OIDC_CLIENT_ID", ""),
+			ClientSecret:    env("MINDON_OIDC_CLIENT_SECRET", ""),
+			Name:            env("MINDON_OIDC_NAME", "single sign-on"),
+			SignupRole:      env("MINDON_OIDC_SIGNUP_ROLE", ""),
+			DisablePassword: envBool("MINDON_OIDC_DISABLE_PASSWORD", false),
+		},
 	}
 	localAgent := os.Getenv("MINDON_LOCAL_AGENT")
 	fs := flag.NewFlagSet("mindon", flag.ContinueOnError)
@@ -68,6 +100,9 @@ func Load(args []string) (Config, error) {
 	}
 	if c.Retention.Hour, err = envDur("MINDON_RETENTION_1H", c.Retention.Hour); err != nil {
 		return c, err
+	}
+	if r := c.OIDC.SignupRole; r != "" && !store.ValidRole(r) {
+		return c, fmt.Errorf("MINDON_OIDC_SIGNUP_ROLE must be admin, editor or viewer, not %q", r)
 	}
 	if err := os.MkdirAll(c.DataDir, 0o750); err != nil {
 		return c, fmt.Errorf("create data dir: %w", err)

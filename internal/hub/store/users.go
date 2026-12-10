@@ -15,6 +15,13 @@ type User struct {
 	Role         string `json:"role"`
 	PasswordHash string `json:"-"`
 	CreatedAt    int64  `json:"createdAt"`
+	TOTPEnabled  bool   `json:"totpEnabled"`
+	TOTPSecret   string `json:"-"` // sealed with the hub secret
+	TOTPLastStep int64  `json:"-"`
+	OIDCSubject  string `json:"-"`
+	SSO          bool   `json:"sso"` // linked to the single sign-on provider
+	HasPassword  bool   `json:"hasPassword"`
+	LastLoginAt  int64  `json:"lastLoginAt"`
 }
 
 // Session is a signed-in browser.
@@ -59,14 +66,16 @@ func (s *Store) CreateFirstAdmin(ctx context.Context, email, name, hash string) 
 	return u, err
 }
 
-const userCols = `id, email, name, role, password_hash, created_at`
+const userCols = `id, email, name, role, password_hash, created_at, totp_enabled, coalesce(totp_secret, ''), totp_last_step, coalesce(oidc_subject, ''), last_login_at`
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.CreatedAt, &u.TOTPEnabled, &u.TOTPSecret, &u.TOTPLastStep, &u.OIDCSubject, &u.LastLoginAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
+	u.SSO = u.OIDCSubject != ""
+	u.HasPassword = u.PasswordHash != ""
 	return u, err
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aljaz-h/mindon/internal/agent"
+	"github.com/aljaz-h/mindon/internal/hub/backup"
 	"github.com/aljaz-h/mindon/internal/hub/config"
 	"github.com/aljaz-h/mindon/internal/hub/gateway"
 	"github.com/aljaz-h/mindon/internal/hub/incidents"
@@ -44,7 +45,9 @@ type testHub struct {
 	csrf   string
 }
 
-func newTestHub(t *testing.T) *testHub {
+func newTestHub(t *testing.T) *testHub { t.Helper(); return newTestHubWith(t, config.Config{}) }
+
+func newTestHubWith(t *testing.T, cfg config.Config) *testHub {
 	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "mindon.db"))
@@ -74,9 +77,13 @@ func newTestHub(t *testing.T) *testHub {
 	mgr.Correlator = incidents.NewCorrelator(st, nil)
 	rules.HookMonitors(eng, mgr, log)
 	go func() { _ = eng.Run(lctx) }()
-	srv := &Server{Cfg: config.Config{}, Store: st, Ingest: in, Live: broker, Gateway: gateway.New(st, in, rl, log), Relay: rl, Logs: lg,
+	srv := &Server{Cfg: cfg, Box: box, Store: st, Ingest: in, Live: broker, Gateway: gateway.New(st, in, rl, log), Relay: rl, Logs: lg,
 		Monitors: eng, Checker: checker, Notifier: notifier, Incidents: mgr, Log: log, InstallSh: []byte("#!/bin/sh")}
 	eng.BaseURL = srv.BaseURL
+	if srv.Cfg.DataDir == "" {
+		srv.Cfg.DataDir = t.TempDir()
+	}
+	srv.Backups = backup.New(st, box, srv.Cfg.DataDir, log)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	jar, _ := cookiejar.New(nil)

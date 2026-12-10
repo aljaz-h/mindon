@@ -1,43 +1,59 @@
-import { Link } from "@tanstack/react-router";
+import * as Dialog from "@radix-ui/react-dialog";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { clsx } from "clsx";
-import { Activity, Box, Globe, LayoutGrid, Server, Settings, Terminal, TriangleAlert } from "lucide-react";
-import type { ReactNode } from "react";
-import { useOverview } from "../lib/queries";
+import { Activity, ArrowUpCircle, Box, Globe, LayoutGrid, Menu, Search, Server, Settings, Terminal, TriangleAlert, X } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { t } from "../i18n";
+import { useOverview, useUpdates } from "../lib/queries";
+import { canManage, useMe } from "./auth";
+import { usePalette } from "./CommandPalette";
 import { Logo, LogoMark } from "./Logo";
 
 interface NavItem {
   to: string;
   label: string;
   icon: ReactNode;
-  soon?: boolean;
   badge?: number;
 }
 
-const items: NavItem[] = [
-  { to: "/", label: "Overview", icon: <LayoutGrid size={19} /> },
-  { to: "/servers", label: "Servers", icon: <Server size={19} /> },
-  { to: "/containers", label: "Containers", icon: <Box size={19} /> },
-  { to: "/logs", label: "Logs", icon: <Terminal size={19} /> },
-  { to: "/monitors", label: "Monitors", icon: <Activity size={19} /> },
-  { to: "/incidents", label: "Incidents", icon: <TriangleAlert size={19} /> },
-  { to: "/status-pages", label: "Status pages", icon: <Globe size={19} /> },
-];
+function navItems(openIncidents: number): NavItem[] {
+  return [
+    { to: "/", label: t("nav.overview"), icon: <LayoutGrid size={19} /> },
+    { to: "/servers", label: t("nav.servers"), icon: <Server size={19} /> },
+    { to: "/containers", label: t("nav.containers"), icon: <Box size={19} /> },
+    { to: "/logs", label: t("nav.logs"), icon: <Terminal size={19} /> },
+    { to: "/monitors", label: t("nav.monitors"), icon: <Activity size={19} /> },
+    { to: "/incidents", label: t("nav.incidents"), icon: <TriangleAlert size={19} />, badge: openIncidents },
+    { to: "/status-pages", label: t("nav.statusPages"), icon: <Globe size={19} /> },
+  ];
+}
 
 const linkClass =
   "flex items-center gap-3 rounded-lg px-3 py-2.5 text-[16px] text-muted transition-colors hover:bg-card-hover hover:text-text data-[status=active]:bg-[#18181b] data-[status=active]:text-text data-[status=active]:font-medium";
 
-function NavLink({ item, compact }: { item: NavItem; compact: boolean }) {
+/** How a nav link renders: "rail" (icons; labels from lg up), "icons" (always
+ * icons) or "full" (the phone drawer). */
+type Mode = "rail" | "icons" | "full";
+
+function NavLink({ item, mode, onNavigate }: { item: NavItem; mode: Mode; onNavigate?: () => void }) {
+  const iconOnly = mode === "icons";
   return (
-    <Link to={item.to} className={clsx(linkClass, "relative", compact && "justify-center")} activeOptions={{ exact: item.to === "/" }} title={item.label} aria-label={compact ? item.label : undefined}>
+    <Link
+      to={item.to}
+      onClick={onNavigate}
+      className={clsx(linkClass, "relative", iconOnly && "justify-center")}
+      activeOptions={{ exact: item.to === "/" }}
+      title={item.label}
+      aria-label={iconOnly ? item.label : undefined}
+    >
       {item.icon}
-      <span className={clsx("flex-1", compact ? "sr-only" : "hidden lg:inline")}>{item.label}</span>
-      {item.soon && !compact && <span className="hidden text-[11px] uppercase tracking-wide text-[#71717a] lg:inline">soon</span>}
+      <span className={clsx("flex-1", iconOnly ? "sr-only" : mode === "rail" ? "hidden lg:inline" : "")}>{item.label}</span>
       {!!item.badge && (
         <span
-          aria-label={`${item.badge} ongoing`}
+          aria-label={t("nav.ongoing", { count: item.badge })}
           className={clsx(
             "min-w-5 rounded-full bg-bad px-1.5 text-center text-[12px] font-semibold leading-5 text-bg",
-            compact ? "absolute right-1 top-1" : "absolute right-1 top-1 lg:static",
+            mode === "full" ? "" : iconOnly ? "absolute right-1 top-1" : "absolute right-1 top-1 lg:static",
           )}
         >
           {item.badge}
@@ -47,12 +63,38 @@ function NavLink({ item, compact }: { item: NavItem; compact: boolean }) {
   );
 }
 
-/** Main navigation. compact shows icons only (the log viewer needs the room). */
-export function Sidebar({ compact = false }: { compact?: boolean }) {
-  const overview = useOverview();
-  const open = overview.data?.incidents?.length ?? 0;
+/** A quiet note for admins when a newer release exists. */
+function UpdateNotice({ mode }: { mode: Mode }) {
+  const me = useMe();
+  const updates = useUpdates();
+  if (!canManage(me.data) || !updates.data?.newer || !updates.data.latest) return null;
+  const label = t("nav.update", { version: updates.data.latest.version });
   return (
-    <aside className={clsx("sticky top-0 flex h-screen w-[72px] shrink-0 flex-col border-r border-border bg-sidebar px-3 py-6", !compact && "lg:w-[290px] lg:px-5")}>
+    <Link
+      to="/settings"
+      search={{ tab: "about" }}
+      title={label}
+      aria-label={mode === "icons" ? label : undefined}
+      className={clsx("mb-2 flex items-center gap-3 rounded-lg px-3 py-2 text-[14px] text-link hover:bg-card-hover", mode === "icons" && "justify-center")}
+    >
+      <ArrowUpCircle size={18} aria-hidden />
+      <span className={clsx(mode === "icons" ? "sr-only" : mode === "rail" ? "hidden lg:inline" : "")}>{label}</span>
+    </Link>
+  );
+}
+
+function useOpenIncidents() {
+  const overview = useOverview();
+  return overview.data?.incidents?.length ?? 0;
+}
+
+/** Main navigation. compact shows icons only (the log viewer needs the room).
+ * Below md it is replaced by MobileBar. */
+export function Sidebar({ compact = false }: { compact?: boolean }) {
+  const open = useOpenIncidents();
+  const mode: Mode = compact ? "icons" : "rail";
+  return (
+    <aside className={clsx("sticky top-0 hidden h-screen w-[72px] shrink-0 flex-col border-r border-border bg-sidebar px-3 py-6 md:flex", !compact && "lg:w-[290px] lg:px-5")}>
       <Link to="/" className={clsx("mb-8", compact ? "flex justify-center" : "px-2 lg:px-3")} aria-label="Mindon overview">
         <span className={clsx("hidden", !compact && "lg:inline")}>
           <Logo />
@@ -61,14 +103,71 @@ export function Sidebar({ compact = false }: { compact?: boolean }) {
           <LogoMark size={30} />
         </span>
       </Link>
-      <nav aria-label="Main" className="flex flex-col gap-1">
-        {items.map((it) => (
-          <NavLink key={it.to} item={it.to === "/incidents" ? { ...it, badge: open } : it} compact={compact} />
+      <nav aria-label={t("nav.main")} className="flex flex-col gap-1">
+        {navItems(open).map((it) => (
+          <NavLink key={it.to} item={it} mode={mode} />
         ))}
       </nav>
       <div className="mt-auto">
-        <NavLink item={{ to: "/settings", label: "Settings", icon: <Settings size={19} /> }} compact={compact} />
+        <UpdateNotice mode={mode} />
+        <NavLink item={{ to: "/settings", label: t("nav.settings"), icon: <Settings size={19} /> }} mode={mode} />
       </div>
     </aside>
+  );
+}
+
+/** Phone header: logo, search and a menu button that opens the navigation
+ * as a drawer. */
+export function MobileBar() {
+  const [open, setOpen] = useState(false);
+  const incidents = useOpenIncidents();
+  const palette = usePalette();
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  useEffect(() => setOpen(false), [path]);
+  const close = () => setOpen(false);
+  return (
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-sidebar/95 px-3 backdrop-blur md:hidden">
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <Dialog.Trigger asChild>
+          <button type="button" className="relative flex size-11 items-center justify-center rounded-lg text-muted hover:bg-card-hover hover:text-text" aria-label={t("nav.openMenu")}>
+            <Menu size={22} />
+            {incidents > 0 && <span className="absolute right-2 top-2 size-2.5 rounded-full bg-bad" aria-hidden />}
+          </button>
+        </Dialog.Trigger>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60" />
+          <Dialog.Content className="fixed inset-y-0 left-0 z-50 flex w-[min(300px,85vw)] flex-col overflow-y-auto border-r border-border bg-sidebar px-4 py-5">
+            <Dialog.Title className="sr-only">{t("nav.main")}</Dialog.Title>
+            <Dialog.Description className="sr-only">{t("nav.main")}</Dialog.Description>
+            <div className="mb-6 flex items-center justify-between px-2">
+              <Logo />
+              <Dialog.Close className="flex size-11 items-center justify-center rounded-lg text-muted hover:bg-card-hover hover:text-text" aria-label={t("nav.closeMenu")}>
+                <X size={20} />
+              </Dialog.Close>
+            </div>
+            <nav aria-label={t("nav.main")} className="flex flex-col gap-1">
+              {navItems(incidents).map((it) => (
+                <NavLink key={it.to} item={it} mode="full" onNavigate={close} />
+              ))}
+            </nav>
+            <div className="mt-auto pt-6">
+              <UpdateNotice mode="full" />
+              <NavLink item={{ to: "/settings", label: t("nav.settings"), icon: <Settings size={19} /> }} mode="full" onNavigate={close} />
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+      <Link to="/" aria-label="Mindon overview" className="flex items-center">
+        <LogoMark size={28} />
+      </Link>
+      <button
+        type="button"
+        onClick={palette.open}
+        className="ml-auto flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-input px-3 text-[15px] text-muted"
+        aria-label={t("nav.search")}
+      >
+        <Search size={16} aria-hidden /> <span className="truncate">{t("nav.search")}</span>
+      </button>
+    </header>
   );
 }

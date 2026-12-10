@@ -80,6 +80,7 @@ test("actions are off until an admin enables them, then audited", async ({ page 
   await expect(again.getByRole("status").filter({ hasText: "Restarted" }).first()).toBeVisible({ timeout: 30_000 });
 
   await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("tab", { name: "Audit log" }).click();
   const audit = page.getByRole("table");
   await expect(audit).toContainText("container.restart");
   await expect(audit).toContainText("system.actions");

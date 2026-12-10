@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { clsx } from "clsx";
 import { Activity, CalendarClock, Lightbulb, Plus, Search, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { canEdit, useMe } from "../components/auth";
 import { MaintenanceDialog, maintenanceActive } from "../components/monitors/Maintenance";
 import { CheckStrip, intervalText, latencyText, MonitorStatusDot, statusLabel, typeLabels, uptimeText, uptimeTone } from "../components/monitors/bits";
@@ -39,6 +39,14 @@ export function MonitorsPage() {
   const [draft, setDraft] = useState<MonitorDraft | null>(null);
   const [showMaint, setShowMaint] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  // ⌘K "Add monitor" arrives as /monitors?new=1.
+  const search = useSearch({ strict: false }) as { new?: boolean };
+  useEffect(() => {
+    if (search.new) {
+      setDraft({});
+      navigate({ to: "/monitors", search: {}, replace: true });
+    }
+  }, [search.new, navigate]);
 
   const list = monitors.data ?? [];
   const counts = useMemo(() => {

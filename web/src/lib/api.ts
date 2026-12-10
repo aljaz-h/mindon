@@ -45,3 +45,16 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   }
   return data as T;
 }
+
+/** Uploads a file as the raw request body (backup restore). */
+export async function upload<T>(path: string, file: Blob): Promise<T> {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": file.type === "application/gzip" || file.type === "application/x-gzip" ? "application/gzip" : "application/octet-stream", "X-CSRF-Token": csrfToken, Accept: "application/json" },
+    credentials: "same-origin",
+    body: file,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? `Request failed (${res.status})`);
+  return data as T;
+}

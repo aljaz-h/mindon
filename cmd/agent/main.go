@@ -26,12 +26,14 @@ func env(k, def string) string {
 func main() {
 	insecureDefault, _ := strconv.ParseBool(os.Getenv("INSECURE"))
 	noActionsDefault, _ := strconv.ParseBool(os.Getenv("DISABLE_ACTIONS"))
+	noUpdateDefault, _ := strconv.ParseBool(os.Getenv("DISABLE_UPDATE"))
 	hub := flag.String("hub", env("HUB_URL", ""), "hub URL, e.g. https://mindon.example.com (env HUB_URL)")
 	token := flag.String("token", env("TOKEN", ""), "one-time enrollment token (env TOKEN)")
 	keyFile := flag.String("key-file", env("KEY_FILE", "/var/lib/mindon-agent/key"), "where the agent key is stored (env KEY_FILE)")
 	socket := flag.String("docker-socket", env("DOCKER_SOCKET", "/var/run/docker.sock"), "Docker or Podman socket (env DOCKER_SOCKET)")
 	insecure := flag.Bool("insecure", insecureDefault, "allow a hub without HTTPS (env INSECURE)")
 	noActions := flag.Bool("disable-actions", noActionsDefault, "refuse container actions and shells, even when the hub allows them (env DISABLE_ACTIONS)")
+	noUpdate := flag.Bool("disable-update", noUpdateDefault, "refuse self-updates from the hub (env DISABLE_UPDATE)")
 	logLevel := flag.String("log-level", env("LOG_LEVEL", "info"), "debug, info, warn or error")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
@@ -57,6 +59,9 @@ func main() {
 		log.Info("no Docker socket found: reporting host metrics only", "socket", *socket)
 	}
 	c := &agent.Client{HubURL: *hub, Token: *token, KeyFile: *keyFile, Insecure: *insecure, DisableActions: *noActions, Collector: col, Log: log}
+	if !*noUpdate {
+		c.SelfUpdate = agent.NewSelfUpdate()
+	}
 	log.Info("mindon agent starting", "version", version.Version, "hub", *hub)
 	if err := c.Run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "mindon-agent:", err)

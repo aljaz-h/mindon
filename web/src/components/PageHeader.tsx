@@ -32,11 +32,12 @@ export function PageHeader({
         {subtitle && <div className="mt-1 text-[16px] text-muted">{subtitle}</div>}
       </div>
       {actions && (
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3 md:gap-4">
           <button
             type="button"
             onClick={palette.open}
-            className="flex h-12 w-[360px] max-w-[42vw] items-center gap-3 rounded-lg border border-border bg-card px-4 text-left text-[16px] text-[#71717a] hover:border-[#2a2a30]"
+            aria-label="Search anything"
+            className="hidden h-12 w-[360px] max-w-[42vw] items-center md:flex gap-3 rounded-lg border border-border bg-card px-4 text-left text-[16px] text-[#71717a] hover:border-[#2a2a30]"
           >
             <Search size={18} className="text-muted" />
             <span className="flex-1 truncate">Search anything…</span>

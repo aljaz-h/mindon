@@ -36,6 +36,7 @@ const (
 	TypeExecInput       = "exec.input"
 	TypeExecResize      = "exec.resize"
 	TypeExecClose       = "exec.close"
+	TypeAgentUpdate     = "agent.update"
 )
 
 // Features an agent can advertise in Hello.
@@ -43,6 +44,8 @@ const (
 	FeatureLogs    = "logs"
 	FeatureActions = "actions"
 	FeatureExec    = "exec"
+	// FeatureUpdate: the agent runs as a binary it may replace (agent.update).
+	FeatureUpdate = "update"
 )
 
 // Envelope wraps every message on the wire.
@@ -226,6 +229,16 @@ type ActionResult struct {
 	Error       string `json:"error,omitempty"`
 	Message     string `json:"message,omitempty"`
 	NewDockerID string `json:"newDockerId,omitempty"`
+}
+
+// AgentUpdate asks an agent to install another release of itself. The agent
+// answers with an ActionResult, then exits so its service manager starts
+// the new binary.
+type AgentUpdate struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	SHA256  string `json:"sha256"`
 }
 
 // ExecStart opens an interactive shell in a container.

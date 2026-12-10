@@ -31,3 +31,16 @@ export function useStored<T extends string>(key: string, initial: T, allowed: re
     },
   ] as const;
 }
+
+/** True while the viewport matches `query`, e.g. "(max-width: 767px)". */
+export function useMedia(query: string) {
+  const [matches, setMatches] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const on = () => setMatches(m.matches);
+    on();
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, [query]);
+  return matches;
+}

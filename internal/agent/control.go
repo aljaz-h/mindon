@@ -23,6 +23,7 @@ type Controller struct {
 	log          *slog.Logger
 	allowActions bool
 	selfID       string
+	update       *SelfUpdate
 
 	mu    sync.Mutex
 	logs  map[string]context.CancelFunc
@@ -44,10 +45,14 @@ func (c *Collector) Controller(allowActions bool) *Controller {
 
 // Features lists what this agent can do, for the hub's UI.
 func (c *Controller) Features() []string {
-	if c.docker == nil {
-		return nil
+	var f []string
+	if c.update != nil {
+		f = append(f, protocol.FeatureUpdate)
 	}
-	f := []string{protocol.FeatureLogs}
+	if c.docker == nil {
+		return f
+	}
+	f = append(f, protocol.FeatureLogs)
 	if c.allowActions {
 		f = append(f, protocol.FeatureActions, protocol.FeatureExec)
 	}
@@ -67,6 +72,11 @@ func (c *Controller) Handle(ctx context.Context, env protocol.Envelope, reply Re
 		var req protocol.LogsUnsubscribe
 		if env.Decode(&req) == nil {
 			c.unsubscribeLogs(req.Sub)
+		}
+	case protocol.TypeAgentUpdate:
+		var req protocol.AgentUpdate
+		if env.Decode(&req) == nil {
+			go c.selfUpdate(ctx, req, reply)
 		}
 	case protocol.TypeActionRun:
 		var req protocol.ActionRun

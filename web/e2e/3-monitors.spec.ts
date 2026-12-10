@@ -43,7 +43,7 @@ test("HTTP monitor, push monitor, webhook channel and a public status page", asy
   expect(pushURL).toContain("/push/");
 
   // A webhook channel pointed at that push URL: its test message is the push.
-  await page.goto("/settings");
+  await page.goto("/settings?tab=notifications");
   await page.getByRole("button", { name: "Add channel" }).click();
   await page.getByRole("radio", { name: "Webhook" }).click();
   await page.getByLabel("Name").fill("Self");

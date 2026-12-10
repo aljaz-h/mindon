@@ -29,9 +29,11 @@ type Client struct {
 	Insecure bool   // allow plain ws:// (http) hubs
 	// DisableActions refuses container actions and shells from the hub.
 	DisableActions bool
-	Interval       time.Duration
-	Collector      *Collector
-	Log            *slog.Logger
+	// SelfUpdate, when set, lets the hub install newer releases.
+	SelfUpdate *SelfUpdate
+	Interval   time.Duration
+	Collector  *Collector
+	Log        *slog.Logger
 
 	buf *buffer
 }
@@ -138,6 +140,9 @@ func (c *Client) session(ctx context.Context, wsURL string) error {
 
 	info := c.Collector.SystemInfo(ctx)
 	ctrl := c.Collector.Controller(!c.DisableActions)
+	if c.SelfUpdate != nil {
+		ctrl.EnableSelfUpdate(c.SelfUpdate)
+	}
 	defer ctrl.StopAll()
 	hello := protocol.Hello{AgentVersion: version.Version, ProtocolMajor: version.ProtocolMajor, Features: ctrl.Features(), SystemInfo: info}
 	if err := writeEnv(ctx, conn, protocol.TypeHello, hello); err != nil {

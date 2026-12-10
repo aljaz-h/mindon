@@ -11,6 +11,7 @@ import (
 
 	"github.com/aljaz-h/mindon/internal/hub/auth"
 	"github.com/aljaz-h/mindon/internal/hub/store"
+	"github.com/aljaz-h/mindon/internal/version"
 )
 
 const (
@@ -23,7 +24,16 @@ type ctxKey int
 const (
 	userKey ctxKey = iota
 	sessKey
+	apiKeyKey
 )
+
+// apiKeyPrefix starts every API key, so leaked keys are easy to spot.
+const apiKeyPrefix = "mdk_"
+
+func currentAPIKey(r *http.Request) (store.APIKey, bool) {
+	k, ok := r.Context().Value(apiKeyKey).(store.APIKey)
+	return k, ok
+}
 
 func currentUser(r *http.Request) (store.User, bool) {
 	u, ok := r.Context().Value(userKey).(store.User)
@@ -38,6 +48,10 @@ func currentSession(r *http.Request) (store.Session, bool) {
 // loadSession attaches the signed-in user, if any, to the request.
 func (s *Server) loadSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && strings.HasPrefix(tok, apiKeyPrefix) {
+			s.loadAPIKey(w, r, strings.TrimSpace(tok), next)
+			return
+		}
 		c, err := r.Cookie(sessionCookie)
 		if err != nil || c.Value == "" {
 			next.ServeHTTP(w, r)
@@ -66,6 +80,39 @@ func (s *Server) loadSession(next http.Handler) http.Handler {
 	})
 }
 
+// loadAPIKey authenticates a script by its API key. The request acts as the
+// key's owner with the lower of the key's and the owner's role. A bad key is
+// refused outright rather than treated as signed out.
+func (s *Server) loadAPIKey(w http.ResponseWriter, r *http.Request, tok string, next http.Handler) {
+	k, err := s.Store.APIKeyByHash(r.Context(), auth.HashToken(tok))
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid or expired API key")
+		return
+	}
+	u, err := s.Store.UserByID(r.Context(), k.UserID)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid or expired API key")
+		return
+	}
+	_ = s.Store.TouchAPIKey(r.Context(), k.ID)
+	u.Role = store.LowerRole(u.Role, k.Role)
+	ctx := context.WithValue(r.Context(), userKey, u)
+	ctx = context.WithValue(ctx, apiKeyKey, k)
+	next.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// requireSession refuses API keys: account security (passwords, two-factor,
+// minting keys) needs a person in a browser.
+func requireSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := currentAPIKey(r); ok {
+			writeError(w, http.StatusForbidden, "API keys cannot do this: sign in instead")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := currentUser(r); !ok {
@@ -82,6 +129,11 @@ func requireCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+			return
+		}
+		// API keys travel in a header a browser never adds by itself.
+		if _, ok := currentAPIKey(r); ok {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -142,16 +194,17 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u store.Us
 }
 
 type meResponse struct {
-	User store.User `json:"user"`
-	CSRF string     `json:"csrf"`
-	Demo bool       `json:"demo"`
+	User    store.User `json:"user"`
+	CSRF    string     `json:"csrf"`
+	Demo    bool       `json:"demo"`
+	Version string     `json:"version,omitempty"`
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	u, _ := currentUser(r)
 	sess, _ := currentSession(r)
 	s.baseURL.Store(s.hubURL(r))
-	writeJSON(w, http.StatusOK, meResponse{User: u, CSRF: sess.CSRF, Demo: s.Cfg.Demo})
+	writeJSON(w, http.StatusOK, meResponse{User: u, CSRF: sess.CSRF, Demo: s.Cfg.Demo, Version: version.Version})
 }
 
 func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +213,11 @@ func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "database error")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"needsSetup": n == 0, "demo": s.Cfg.Demo})
+	out := map[string]any{"needsSetup": n == 0, "demo": s.Cfg.Demo}
+	if s.oidc != nil {
+		out["sso"] = map[string]any{"name": s.Cfg.OIDC.Name, "passwordHidden": s.Cfg.OIDC.DisablePassword}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 type credentials struct {
@@ -231,13 +288,23 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "wrong email or password")
 		return
 	}
+	if u.TOTPEnabled {
+		writeJSON(w, http.StatusOK, map[string]any{"totpRequired": true, "ticket": s.tickets.issue(u.ID)})
+		return
+	}
 	s.loginLimit.Reset(key)
+	s.finishLogin(w, r, u)
+}
+
+// finishLogin starts the session once every factor has been checked.
+func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, u store.User) {
 	csrf, err := s.startSession(w, r, u)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not start session")
 		return
 	}
-	writeJSON(w, http.StatusOK, meResponse{User: u, CSRF: csrf, Demo: s.Cfg.Demo})
+	_ = s.Store.MarkLogin(r.Context(), u.ID)
+	writeJSON(w, http.StatusOK, meResponse{User: u, CSRF: csrf, Demo: s.Cfg.Demo, Version: version.Version})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {

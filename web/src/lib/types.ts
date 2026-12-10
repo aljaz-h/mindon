@@ -6,12 +6,64 @@ export interface User {
   name: string;
   role: Role;
   createdAt: number;
+  totpEnabled: boolean;
+  sso: boolean;
+  hasPassword: boolean;
+  lastLoginAt: number;
 }
 
 export interface Me {
   user: User;
   csrf: string;
   demo: boolean;
+  version?: string;
+}
+
+export interface SetupStatus {
+  needsSetup: boolean;
+  demo: boolean;
+  sso?: { name: string; passwordHidden: boolean };
+}
+
+export interface ApiKey {
+  id: number;
+  userId: number;
+  userEmail?: string;
+  name: string;
+  prefix: string;
+  role: Role;
+  createdAt: number;
+  lastUsedAt: number;
+  expiresAt: number;
+}
+
+export interface BackupRun {
+  id: number;
+  startedAt: number;
+  finishedAt: number;
+  target: "folder" | "s3";
+  name: string;
+  size: number;
+  ok: boolean;
+  error: string;
+}
+
+export interface BackupSettings {
+  enabled: boolean;
+  everyHours: number;
+  keep: number;
+  target: "folder" | "s3";
+  folder: string;
+  s3: { endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; secretKey?: string; pathStyle: boolean };
+  secretSet?: boolean;
+}
+
+export interface UpdateInfo {
+  current: string;
+  latest?: { version: string; url: string; published: number };
+  newer: boolean;
+  checkedAt: number;
+  enabled: boolean;
 }
 
 export interface DiskUsage {

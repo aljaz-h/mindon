@@ -16,6 +16,7 @@ import (
 	"github.com/aljaz-h/mindon/deploy"
 	"github.com/aljaz-h/mindon/internal/agent"
 	"github.com/aljaz-h/mindon/internal/hub/api"
+	"github.com/aljaz-h/mindon/internal/hub/backup"
 	"github.com/aljaz-h/mindon/internal/hub/config"
 	"github.com/aljaz-h/mindon/internal/hub/demo"
 	"github.com/aljaz-h/mindon/internal/hub/gateway"
@@ -28,6 +29,7 @@ import (
 	"github.com/aljaz-h/mindon/internal/hub/relay"
 	"github.com/aljaz-h/mindon/internal/hub/secretbox"
 	"github.com/aljaz-h/mindon/internal/hub/store"
+	"github.com/aljaz-h/mindon/internal/hub/update"
 	"github.com/aljaz-h/mindon/internal/protocol"
 	"github.com/aljaz-h/mindon/internal/version"
 	"github.com/aljaz-h/mindon/web"
@@ -47,10 +49,28 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(healthcheck())
 	}
-	if err := run(); err != nil {
+	err := run()
+	if errors.Is(err, errRestart) {
+		reexec()
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "mindon:", err)
 		os.Exit(1)
 	}
+}
+
+// errRestart ends run so main can start the hub again in place.
+var errRestart = errors.New("restart requested")
+
+// reexec replaces this process with a fresh copy of itself: same PID, so
+// containers and service managers do not notice.
+func reexec() {
+	exe, err := os.Executable()
+	if err == nil {
+		err = syscall.Exec(exe, os.Args, os.Environ())
+	}
+	fmt.Fprintln(os.Stderr, "mindon: restart failed:", err)
+	os.Exit(1)
 }
 
 func run() error {
@@ -62,6 +82,11 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if restored, err := backup.ApplyPending(cfg.DataDir, cfg.DBPath(), time.Now()); err != nil {
+		return fmt.Errorf("restore backup: %w", err)
+	} else if restored {
+		log.Warn("restored the database from an uploaded backup; the previous one was kept as mindon.db.before-restore-*")
+	}
 	st, err := store.Open(ctx, cfg.DBPath())
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
@@ -91,7 +116,18 @@ func run() error {
 	checker := &monitor.Checker{Containers: containerLookup(st, in, rl)}
 	eng := monitor.New(st, checker, notifier, broker, in.AddEvent, log)
 	srv := &api.Server{Cfg: cfg, Store: st, Ingest: in, Live: broker, Gateway: gw, Relay: rl, Logs: lg, Monitors: eng, Checker: checker,
-		Notifier: notifier, Log: log, Web: web.Dist(), InstallSh: deploy.InstallScript}
+		Notifier: notifier, Log: log, Web: web.Dist(), InstallSh: deploy.InstallScript, Box: box}
+	srv.Backups = backup.New(st, box, cfg.DataDir, log)
+	go srv.Backups.Run(ctx)
+	srv.Updates = update.New(version.Version, cfg.UpdateCheck && !cfg.Demo, log)
+	go srv.Updates.Run(ctx)
+	restart := make(chan struct{}, 1)
+	srv.Restart = func() {
+		select {
+		case restart <- struct{}{}:
+		default:
+		}
+	}
 	eng.BaseURL = srv.BaseURL
 	lg.OnAlert = func(ctx context.Context, title, body string) {
 		notifier.Dispatch(context.WithoutCancel(ctx), notifier.DefaultChannels(ctx), 0, notify.Message{Kind: "log_alert", Title: title, Body: body, Time: time.Now()})
@@ -130,17 +166,25 @@ func run() error {
 	go func() { errc <- httpSrv.ListenAndServe() }()
 	log.Info("mindon hub started", "version", version.Version, "addr", cfg.Addr, "data", cfg.DataDir, "local_agent", cfg.LocalAgent)
 
+	restarting := false
 	select {
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}
 	case <-ctx.Done():
+	case <-restart:
+		restarting = true
 	}
-	log.Info("shutting down")
+	log.Info("shutting down", "restart", restarting)
+	stop() // ends every background loop
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return httpSrv.Shutdown(sctx)
+	err = httpSrv.Shutdown(sctx)
+	if restarting {
+		return errRestart
+	}
+	return err
 }
 
 // startLocalAgent monitors the machine the hub runs on, in-process.

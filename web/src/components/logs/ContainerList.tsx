@@ -13,8 +13,8 @@ function dotColor(c: ContainerRow, now: number) {
 }
 
 /** Containers grouped by server, with fuzzy find. */
-export const ContainerList = forwardRef<HTMLInputElement, { rows: ContainerRow[] | undefined; selected: number | null; onSelect: (id: number) => void; now: number }>(
-  function ContainerList({ rows, selected, onSelect, now }, inputRef) {
+export const ContainerList = forwardRef<HTMLInputElement, { rows: ContainerRow[] | undefined; selected: number | null; onSelect: (id: number) => void; now: number; className?: string }>(
+  function ContainerList({ rows, selected, onSelect, now, className }, inputRef) {
     const [query, setQuery] = useState("");
     const groups = useMemo(() => {
       const m = new Map<string, { id: string; name: string; rows: ContainerRow[]; best: number }>();
@@ -49,7 +49,7 @@ export const ContainerList = forwardRef<HTMLInputElement, { rows: ContainerRow[]
     }, [rows, query]);
 
     return (
-      <aside aria-label="Containers" className="flex h-full w-[300px] shrink-0 flex-col border-r border-border bg-sidebar">
+      <aside aria-label="Containers" className={clsx("h-full w-full shrink-0 flex-col border-r border-border bg-sidebar md:flex md:w-[300px]", className ?? "flex")}>
         <div className="px-5 pb-3 pt-6">
           <h2 className="text-[13px] font-semibold uppercase tracking-wider text-muted">Containers</h2>
           <div className="relative mt-3">

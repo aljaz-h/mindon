@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.0 (unreleased): Phase 5, polish
+
+### Added
+- **Roles:** admin, editor (monitors, rules, status pages, incidents) and viewer (read-only), enforced on every route. Settings → Users (admins): add people with an initial password, change roles, reset sign-in (new password, 2FA off, sessions ended), remove. The last admin can't be demoted or removed.
+- **Account settings:** display name, password change (other sessions signed out), and the role you have.
+- **Two-factor sign-in (TOTP):** QR code and setup key, confirm with a code, 10 single-use recovery codes to download or copy, regenerate or turn off with your password. Replayed codes are refused.
+- **Single sign-on (OpenID Connect):** `MINDON_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, with PKCE and nonce; links existing users by verified email, optionally creates new ones with `MINDON_OIDC_SIGNUP_ROLE`, optionally hides the password form.
+- **API keys:** per user, with a role capped at the owner's, optional expiry, last use, revoke. Use as `Authorization: Bearer mdk_…`; no CSRF token needed.
+- **OpenAPI 3.1 spec** at `/api/openapi.json`, generated from the router and the Go types; a test fails if a route is missing from it.
+- **Prometheus `/metrics`:** build info, system CPU/memory/load/network/temperature, filesystems, containers (CPU, memory and limit, restarts, state, health), monitors (up, status, latency, uptime 24h/30d, certificate expiry), open incidents. Needs an API key unless `MINDON_METRICS_PUBLIC=true`.
+- **Status badges** (SVG) for published status pages and their monitors: status, uptime (24h/30d) or latency, with an optional label.
+- **Backups:** download one, restore one (checked, staged, then applied on a restart in place; the old database is kept), and scheduled backups every N hours to a folder or an S3-compatible bucket, keeping the last N, with a history.
+- **Update notice:** a daily check for new releases (`MINDON_UPDATE_CHECK=false` to turn off) shown in the sidebar and in Settings → About.
+- **Agent self-update** (`agent.update`): Settings → Agents lists each agent's version and updates binary installs with one click; the agent verifies the SHA-256, checks the new binary runs, swaps it and restarts. Agents in containers or with `DISABLE_UPDATE=true` refuse.
+- **⌘K actions:** add monitor, server or user; create an API key; back up now or download a backup; sign out; and, for what you type: acknowledge an incident, pause, resume or check a monitor, silence a server for an hour, restart a container (admins).
+- **Phone layouts:** a top bar with menu drawer and search, stacked headers, the logs page showing either the list or one pane, readable log rows.
+- **PWA manifest** and icons: add Mindon to a phone's home screen.
+- **i18n-ready strings:** `t()` with an English catalogue for the shell, sign-in, settings and palette.
+- Settings is now tabbed: Account, Users, Notifications, Logs, Backups, Agents, API, Audit log, About (`/settings?tab=…`).
+
+### Verified
+- `make e2e`: an admin adds a viewer who turns on 2FA, signs in again with a code (a replayed code is refused); a viewer API key reads `/metrics` and the API but can't write; back up now, download, and "Add monitor" from ⌘K (`e2e/5-polish.spec.ts`), alongside all earlier flows.
+- A live restore: download a backup, add a user, restore the backup, restart from the browser: the hub comes back by itself and the user is gone.
+- Unit tests: TOTP against the RFC 6238 vectors, drift and replay; roles and the last-admin rule; API key role capping and expiry; SSO against a fake provider (linking by verified email, sign-up, unverified email refused, forged callback refused); SigV4 against AWS's vectors; backup, prune and staged restore; agent update (hash mismatch, older version, wrong URL); OpenAPI route coverage; metrics and badges.
+
 ## 0.4.0 (unreleased): Phase 4, rules and incidents
 
 ### Added
