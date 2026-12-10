@@ -45,7 +45,9 @@ func (s *Server) systemView(sys store.System) SystemView {
 type overviewResponse struct {
 	Systems []SystemView  `json:"systems"`
 	Events  []store.Event `json:"events"`
-	Totals  struct {
+	// Incidents are the unresolved ones, for the red banner.
+	Incidents []incidentRow `json:"incidents"`
+	Totals    struct {
 		Servers    int                    `json:"servers"`
 		Online     int                    `json:"online"`
 		Pending    int                    `json:"pending"`
@@ -77,6 +79,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		c.Restarting += v.Containers.Restarting
 		c.Unhealthy += v.Containers.Unhealthy
 	}
+	resp.Incidents = s.openIncidentRows(r.Context())
 	resp.Events, err = s.Store.RecentEvents(r.Context(), "", 8)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load events")

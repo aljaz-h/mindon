@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Command } from "cmdk";
-import { Activity, Box, Globe, LayoutGrid, LogOut, Plus, ScrollText, Server, Settings } from "lucide-react";
+import { Activity, BellOff, Box, Globe, LayoutGrid, LogOut, Plus, ScrollText, Server, Settings, TriangleAlert } from "lucide-react";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { useContainers, useMonitors, useOverview } from "../lib/queries";
@@ -15,7 +15,7 @@ const itemClass =
   "flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-[15px] text-muted data-[selected=true]:bg-[#1f1f24] data-[selected=true]:text-text";
 const groupClass = "[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-[#71717a]";
 
-/** ⌘K palette plus the "g o" / "g s" / "g c" / "g l" / "g m" go-to shortcuts. */
+/** ⌘K palette plus the "g o" / "g s" / "g c" / "g l" / "g m" / "g i" go-to shortcuts. */
 export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
@@ -35,7 +35,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (Date.now() - lastG.current < 1000) {
-        const to = { o: "/", s: "/servers", c: "/containers", l: "/logs", m: "/monitors" }[e.key];
+        const to = { o: "/", s: "/servers", c: "/containers", l: "/logs", m: "/monitors", i: "/incidents" }[e.key];
         if (to) {
           e.preventDefault();
           navigate({ to });
@@ -98,6 +98,15 @@ function Palette({ onClose }: { onClose: () => void }) {
           <Command.Item className={itemClass} onSelect={() => go("/monitors")}>
             <Activity size={16} /> Monitors
           </Command.Item>
+          <Command.Item className={itemClass} onSelect={() => go("/incidents")}>
+            <TriangleAlert size={16} /> Incidents
+          </Command.Item>
+          <Command.Item className={itemClass} onSelect={() => go("/incidents", undefined, { tab: "rules" })}>
+            <TriangleAlert size={16} /> Alert rules
+          </Command.Item>
+          <Command.Item className={itemClass} onSelect={() => go("/incidents", undefined, { tab: "silences" })}>
+            <BellOff size={16} /> Silences &amp; quiet hours
+          </Command.Item>
           <Command.Item className={itemClass} onSelect={() => go("/status-pages")}>
             <Globe size={16} /> Status pages
           </Command.Item>
@@ -105,6 +114,16 @@ function Palette({ onClose }: { onClose: () => void }) {
             <Settings size={16} /> Settings
           </Command.Item>
         </Command.Group>
+        {overview.data && overview.data.incidents?.length > 0 && (
+          <Command.Group heading="Ongoing incidents" className={groupClass}>
+            {overview.data.incidents.map((i) => (
+              <Command.Item key={i.id} value={`incident ${i.id} ${i.title} ${i.likelyCause}`} className={itemClass} onSelect={() => go("/incidents/$id", { id: String(i.id) })}>
+                <TriangleAlert size={16} className="text-bad" /> {i.title}
+                <span className="ml-auto text-xs">{i.status}</span>
+              </Command.Item>
+            ))}
+          </Command.Group>
+        )}
         {overview.data && overview.data.systems.length > 0 && (
           <Command.Group heading="Servers" className={groupClass}>
             {overview.data.systems.map((s) => (

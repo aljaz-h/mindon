@@ -20,6 +20,7 @@ import (
 	"github.com/aljaz-h/mindon/internal/hub/auth"
 	"github.com/aljaz-h/mindon/internal/hub/config"
 	"github.com/aljaz-h/mindon/internal/hub/gateway"
+	"github.com/aljaz-h/mindon/internal/hub/incidents"
 	"github.com/aljaz-h/mindon/internal/hub/ingest"
 	"github.com/aljaz-h/mindon/internal/hub/live"
 	"github.com/aljaz-h/mindon/internal/hub/logs"
@@ -46,6 +47,7 @@ type Server struct {
 	Monitors   *monitor.Engine
 	Checker    *monitor.Checker
 	Notifier   *notify.Notifier
+	Incidents  *incidents.Manager
 	Log        *slog.Logger
 	Web        fs.FS // built web app; may be empty
 	InstallSh  []byte
@@ -115,6 +117,10 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/maintenance", s.listMaintenance)
 			r.Get("/status-pages", s.listStatusPages)
 			r.Get("/status-pages/{id}", s.getStatusPage)
+			r.Get("/incidents", s.listIncidents)
+			r.Get("/incidents/{id}", s.getIncident)
+			r.Get("/alert-rules", s.listAlertRules)
+			r.Get("/silences", s.listSilences)
 			r.Group(func(r chi.Router) {
 				r.Use(requireRole("admin", "editor"))
 				r.Post("/monitors", s.saveMonitor)
@@ -132,6 +138,13 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/status-pages/{id}/incidents", s.saveStatusIncident)
 				r.Put("/status-pages/{id}/incidents/{iid}", s.saveStatusIncident)
 				r.Delete("/status-pages/{id}/incidents/{iid}", s.deleteStatusIncident)
+				r.Post("/incidents/{id}/post", s.postIncident)
+				r.Post("/incidents/{id}/{action}", s.incidentAction)
+				r.Post("/alert-rules", s.saveAlertRule)
+				r.Put("/alert-rules/{id}", s.saveAlertRule)
+				r.Delete("/alert-rules/{id}", s.deleteAlertRule)
+				r.Post("/silences", s.addSilence)
+				r.Delete("/silences/{id}", s.endSilence)
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(requireRole("admin"))
@@ -140,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 				r.Put("/channels/{id}", s.saveChannel)
 				r.Post("/channels/{id}/test", s.testChannel)
 				r.Delete("/channels/{id}", s.deleteChannel)
+				r.Put("/settings/quiet-hours", s.putQuietHours)
 			})
 			r.With(requireRole("admin", "editor")).Patch("/systems/{id}", s.updateSystem)
 			r.With(requireRole("admin")).Delete("/systems/{id}", s.deleteSystem)

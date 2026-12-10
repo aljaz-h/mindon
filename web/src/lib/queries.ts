@@ -1,7 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type {
+  Alert,
+  AlertRule,
   AuditEntry,
+  IncidentDetail,
+  IncidentRow,
+  QuietHours,
+  RuleMetric,
+  Silence,
   Channel,
   ContainerDetail,
   ContainerRow,
@@ -43,7 +50,18 @@ export const keys = {
   maintenance: ["maintenance"] as const,
   statusPages: ["statusPages"] as const,
   statusPage: (id: number) => ["statusPage", id] as const,
+  incidents: (status: string) => ["incidents", status] as const,
+  incident: (id: number) => ["incident", id] as const,
+  rules: ["rules"] as const,
+  silences: ["silences"] as const,
 };
+
+export const useIncidents = (status: "" | "open" | "resolved") =>
+  useQuery({ queryKey: keys.incidents(status), queryFn: () => api<IncidentRow[]>(`/api/incidents${status ? `?status=${status}` : ""}`), refetchInterval: 60_000 });
+export const useIncident = (id: number) => useQuery({ queryKey: keys.incident(id), queryFn: () => api<IncidentDetail>(`/api/incidents/${id}`), refetchInterval: 30_000 });
+export const useRules = () =>
+  useQuery({ queryKey: keys.rules, queryFn: () => api<{ rules: AlertRule[]; metrics: RuleMetric[]; firing: Alert[] }>("/api/alert-rules"), refetchInterval: 30_000 });
+export const useSilences = () => useQuery({ queryKey: keys.silences, queryFn: () => api<{ silences: Silence[]; quietHours: QuietHours }>("/api/silences") });
 
 export const useMonitors = () => useQuery({ queryKey: keys.monitors, queryFn: () => api<Monitor[]>("/api/monitors"), refetchInterval: 60_000 });
 export const useMonitor = (id: number) => useQuery({ queryKey: keys.monitor(id), queryFn: () => api<MonitorDetail>(`/api/monitors/${id}`) });

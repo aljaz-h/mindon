@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0 (unreleased): Phase 4, rules and incidents
+
+### Added
+- **Incidents** (`/incidents`, `g i`): related alerts become one incident: same server, same monitor, or anything within 2 minutes of the incident's last alert. An outage people can see (a monitor going down) names the incident. Severity escalates (warning → critical); everything resolved resolves the incident.
+- **Timeline** per incident: from 15 minutes before it started until now, the correlator collects metric threshold crossings (host CPU, memory, disk; container memory against its limit), container events (die with exit code, OOM, restart, health), warning and error log lines with a few lines of context (stack traces grouped), failed and recovered checks, other alerts on the same things, notifications sent or held back and why, and people's notes, acknowledgements and silences. It is rebuilt every 30 s while the incident is open, so late logs and metrics still arrive.
+- **Likely cause with evidence:** OOM kill, or exit 137 with memory ≥ 90 % of the limit → "Container X hit its memory limit"; host memory ≥ 95 % with OOM kills → host out of memory; disk ≥ 98 % → disk full; agent disconnected → host offline; exited with an error and not restarted → crashed; TLS or x509 errors → certificate; "no such host" and lookup errors → DNS. Each cause lists what it was based on.
+- **Incident screen** per the mockup: source chips (Container, Logs, Metrics, Uptime, Alert, Notify), inline log snippets with "View in logs", the likely-cause card, a memory sparkline with a marker at the start, what was linked automatically (monitor, container, host, with their state now), the alerts grouped, and notifications. Acknowledge, Silence 1h / Unmute, notes, and **Post to status page** (on every page showing the incident's monitor).
+- **Red incident banner** on the overview ("API is down · 4m 12s · Linked: … · Open timeline →"), a count on the sidebar, ongoing incidents in ⌘K.
+- **Alert rules** (Incidents → Alert rules): a metric, above/below a threshold, held for a "for" duration, on all or specific servers, containers or monitors, as a warning or critical, to chosen or default channels. Server: CPU, memory, fullest disk, temperature, offline. Container: CPU, memory of its limit, crashed (exited with an error after running), restart loop, unhealthy. Monitor: response time, certificate days left. Seven sensible defaults are created on first start.
+- **Notifications per incident, not per alert:** one when it opens, one if it escalates to critical (unless acknowledged), one when the outage is over; never one per check or per grouped alert. Messages carry the incident number and a link.
+- **Flap detection:** six state changes in 30 minutes mark an alert as flapping and mute it.
+- **Silences** for a server (optionally one container), a monitor or a rule, from 1 minute to 30 days, with a reason; **quiet hours** hold back warnings (never critical alerts) during a daily window in your time zone. Held-back messages are noted on the timeline.
+- Overview: the Monitors card and summary now show real monitors (the Phase 1 placeholders are gone), and an Incidents summary card.
+- Demo mode replays the `api` OOM kill on every start, so the demo always has a live incident with a cause.
+
+### Changed
+- Monitor down/up messages now go through incidents: the same "one down, one back up" as before, grouped with what else went wrong.
+
+### Verified
+- **Done when:** `make e2e` (with Docker) creates a container that serves HTTP and grows its memory ~0.5 MB/s under a 64 MB limit, starts it through Mindon, monitors it, and lets the kernel kill it. Mindon opens **one** incident whose timeline has the memory climb, the OOM event (exit 137), a `WARN heap usage` log line and the failed check, with the likely cause **"Container mindon-e2e-hog hit its memory limit"**, reachable from the overview banner (`e2e/4-incidents.spec.ts`, 1.4 min).
+- Unit tests: grouping, one notification per incident, escalation and acknowledgement, silences, quiet hours (overnight), flapping, "for" durations, stale data, crash detection that ignores old exited containers and `docker stop`, rule removal, adoption of monitors already down, every likely-cause rule, and correlation that doesn't duplicate on re-runs.
+
 ## 0.3.0 (unreleased): Phase 3, uptime and notifications
 
 ### Added

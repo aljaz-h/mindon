@@ -52,6 +52,8 @@ type EventFilter struct {
 	Kind        string
 	Source      string
 	Ref         string // exact ref_json
+	Since       int64  // unix ms, inclusive
+	Until       int64  // unix ms, inclusive; 0 = no limit
 }
 
 // Events returns the newest events matching f.
@@ -77,6 +79,14 @@ func (s *Store) Events(ctx context.Context, f EventFilter, limit int) ([]Event, 
 	if f.Ref != "" {
 		q += ` AND ref_json = ?`
 		args = append(args, f.Ref)
+	}
+	if f.Since != 0 {
+		q += ` AND ts >= ?`
+		args = append(args, f.Since)
+	}
+	if f.Until != 0 {
+		q += ` AND ts <= ?`
+		args = append(args, f.Until)
 	}
 	q += ` ORDER BY ts DESC, id DESC LIMIT ?`
 	args = append(args, limit)

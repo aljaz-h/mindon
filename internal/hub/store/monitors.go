@@ -627,3 +627,26 @@ func (s *Store) BackfillMonitor(ctx context.Context, id int64, checks []CheckRec
 		return err
 	})
 }
+
+// ChecksWindow returns a monitor's checks in [from, to], oldest first.
+func (s *Store) ChecksWindow(ctx context.Context, id int64, from, to int64) ([]CheckRecord, error) {
+	rows, err := s.R.QueryContext(ctx, `SELECT ts, ok, latency_ms, msg FROM monitor_checks WHERE monitor_id = ? AND ts BETWEEN ? AND ? ORDER BY ts LIMIT 5000`, id, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("checks window: %w", err)
+	}
+	defer rows.Close()
+	out := []CheckRecord{}
+	for rows.Next() {
+		var c CheckRecord
+		var lat sql.NullFloat64
+		if err := rows.Scan(&c.TS, &c.OK, &lat, &c.Msg); err != nil {
+			return nil, err
+		}
+		if lat.Valid {
+			v := lat.Float64
+			c.LatencyMS = &v
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

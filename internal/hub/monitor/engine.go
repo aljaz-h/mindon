@@ -36,6 +36,10 @@ type Engine struct {
 	log     *slog.Logger
 	// BaseURL returns the hub's public URL for links in notifications.
 	BaseURL func() string
+	// OnChange, when set, receives each down/up change instead of the
+	// engine notifying the monitor's channels itself (the incident manager
+	// groups and sends them).
+	OnChange func(ctx context.Context, m store.Monitor, kind string, msg notify.Message, r Result)
 
 	mu      sync.Mutex
 	ctx     context.Context
@@ -296,6 +300,10 @@ func (e *Engine) process(ctx context.Context, m *store.Monitor, cfg Config, r Re
 	}
 	if e.events != nil {
 		e.events(ctx, ev)
+	}
+	if e.OnChange != nil {
+		e.OnChange(ctx, *m, kind, msg, r)
+		return
 	}
 	if e.notify != nil && len(m.Channels) > 0 {
 		e.notify.Dispatch(context.WithoutCancel(ctx), m.Channels, m.ID, msg)

@@ -36,6 +36,9 @@ import (
 // LocalSystemID is the id of the hub's own machine.
 const LocalSystemID = "local"
 
+// incidentRetention is how long resolved incidents and alerts are kept.
+const incidentRetention = 90 * 24 * time.Hour
+
 func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
 		fmt.Println("mindon", version.Version)
@@ -93,6 +96,12 @@ func run() error {
 	lg.OnAlert = func(ctx context.Context, title, body string) {
 		notifier.Dispatch(context.WithoutCancel(ctx), notifier.DefaultChannels(ctx), 0, notify.Message{Kind: "log_alert", Title: title, Body: body, Time: time.Now()})
 	}
+
+	mgr, _, err := startIncidents(ctx, st, in, rl, ls, notifier, broker, eng, srv, log)
+	if err != nil {
+		return fmt.Errorf("start incidents: %w", err)
+	}
+	srv.Incidents = mgr
 
 	if cfg.LocalAgent {
 		if err := startLocalAgent(ctx, cfg, st, in, rl, log); err != nil {
@@ -217,6 +226,9 @@ func maintenance(ctx context.Context, st *store.Store, lg *logs.Service, ret sto
 			lg.Prune(time.Now())
 			if err := st.PruneMonitors(ctx, time.Now()); err != nil && ctx.Err() == nil {
 				log.Warn("prune monitors", "err", err)
+			}
+			if err := st.PruneIncidents(ctx, time.Now().Add(-incidentRetention).UnixMilli()); err != nil && ctx.Err() == nil {
+				log.Warn("prune incidents", "err", err)
 			}
 		}
 	}

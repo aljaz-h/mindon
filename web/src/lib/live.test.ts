@@ -10,7 +10,7 @@ const sys = (id: string): SystemView =>
 describe("live cache updates", () => {
   it("patches metrics and recomputes container totals", () => {
     const qc = new QueryClient();
-    const overview: Overview = { systems: [sys("a"), sys("b")], events: [], totals: { servers: 2, online: 2, pending: 0, containers: { total: 0, running: 0, stopped: 0, restarting: 0, unhealthy: 0 } } };
+    const overview: Overview = { systems: [sys("a"), sys("b")], events: [], incidents: [], totals: { servers: 2, online: 2, pending: 0, containers: { total: 0, running: 0, stopped: 0, restarting: 0, unhealthy: 0 } } };
     qc.setQueryData(keys.overview, overview);
     applyToCache(qc, { type: "system.metrics", payload: { systemId: "a", ts: 5, host: { cpu: 42 } } });
     applyToCache(qc, {
@@ -41,5 +41,17 @@ describe("live cache updates", () => {
     expect(isCrashLooping({ state: "running", restartCount: 3, startedAt: now / 1000 - 30 }, now)).toBe(true);
     expect(isCrashLooping({ state: "running", restartCount: 3, startedAt: now / 1000 - 3600 }, now)).toBe(false);
     expect(isCrashLooping({ state: "restarting", restartCount: 0, startedAt: 0 }, now)).toBe(true);
+  });
+
+  it("keeps the incident banner in step", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(keys.overview, { systems: [], events: [], incidents: [], totals: { servers: 0, online: 0, pending: 0, containers: { total: 0, running: 0, stopped: 0, restarting: 0, unhealthy: 0 } } });
+    const inc = { id: 7, title: "api is down", status: "open", severity: "bad" };
+    applyToCache(qc, { type: "incident.update", payload: inc });
+    expect(qc.getQueryData<Overview>(keys.overview)?.incidents.map((i) => i.id)).toEqual([7]);
+    applyToCache(qc, { type: "incident.update", payload: { ...inc, status: "acknowledged" } });
+    expect(qc.getQueryData<Overview>(keys.overview)?.incidents[0].status).toBe("acknowledged");
+    applyToCache(qc, { type: "incident.update", payload: { ...inc, status: "resolved" } });
+    expect(qc.getQueryData<Overview>(keys.overview)?.incidents).toEqual([]);
   });
 });

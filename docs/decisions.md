@@ -105,3 +105,30 @@ Choices made where the spec left room, following its rule: pick the simpler opti
 **Suggestions are heuristics, never automatic.** From running containers: Traefik `Host()` rules (https when the router has TLS or a cert resolver or a `websecure`-like entrypoint), Caddy `caddy`/`caddy_N` labels, published TCP ports (HTTP for common web ports, TCP otherwise; databases stay TCP), and a Docker "healthy" check for containers with a health check. Anything already monitored is left out. Nothing is created until someone clicks Add, and every suggestion is pre-linked to its server and container so Phase 4 can correlate outages.
 
 **Demo mode answers checks itself.** Demo monitors get 90 days of generated history and `Checker.Fake` answers their live checks, so `make demo` never reaches the network; the API monitor stays down to tell the OOM story; the demo's Discord channel is disabled.
+
+## Phase 4
+
+**Alerts and incidents are separate.** An *alert* is one condition on one subject (rule × server, container or monitor), firing or resolved. An *incident* groups alerts and owns the timeline, the likely cause and every notification. Monitor down/up became alerts too (rule 0), so Phase 3's "one down, one back up" still holds and now also covers what went wrong around it.
+
+**Grouping is deliberately simple.** A new alert joins an open incident if it is on the same server, the same monitor, the same subject as one of its alerts, or arrives within 2 minutes of the incident's last alert. Otherwise it opens a new incident. When a monitor alert joins, the incident is renamed after it ("API is down"), because that's what people notice.
+
+**Notifications follow the incident.** One on open, one on escalation to critical (not after an acknowledgement), one when it's over: when the root monitor recovers, or when every alert has resolved. Muted by silences, flapping, an incident silence, or quiet hours (warnings only); each skip is written to the timeline with its reason so "why didn't I get paged" has an answer. Recipients are the union of each alert's monitor or rule channels, defaults when a rule has none.
+
+**Rules are evaluated from memory every 10 s.** Ingest snapshots (host metrics, container list) and monitor state are already in memory, so evaluating rules costs nothing on the database. A condition must hold for the whole "for" time; any false reading resets it. Stale data (no host sample for 2 minutes, server offline) neither fires nor resolves, so an offline server raises one "offline" alert instead of resolving all its others. Alerts whose rule was deleted or disabled, or whose subject disappeared, are resolved.
+
+**"Crashed" needs to have run.** A container counts as crashed when it is exited with a non-zero code other than 143/130 (`docker stop`, Ctrl-C) *and* the hub saw it running since it started. Otherwise every old one-shot container would page on upgrade. The code comes from Docker's status line ("Exited (137) …").
+
+**Monitors already down are adopted quietly.** After an upgrade or with seeded data, a monitor that has been down for over a minute without an alert gets one without a notification (it was already sent by Phase 3). Monitors that just went down are left to the engine so the two never race.
+
+**The correlator owns its own timeline entries.** Entries it writes have kinds starting `c.` and are replaced on every run (every 30 s while open, and right after each alert), so values that change, like a memory peak, don't pile up. Alert, notification and user entries are append-only. Logs come from the agent (Docker keeps the logs of stopped containers) and fall back to stored logs; only warnings and errors are kept, at most 4 error groups and 6 in all, each with two lines of context.
+
+**A memory climb below the threshold still counts after an OOM kill.** Metrics arrive every 10 s and the kernel often kills a container between two samples, at a recorded 60–80 %. If the container was OOM-killed, a rise of at least 15 points is reported as the climb.
+
+**Likely causes are rules, most specific first,** and every one lists its evidence: memory limit (OOM kill, or exit 137 with memory ≥ 90 % of the limit), host out of memory, disk full (≥ 98 %), host offline, crashed (non-zero exit, not restarted), certificate (TLS/x509 errors), DNS (lookup errors). No cause is better than a guess, so anything else says "No clear cause".
+
+**Flapping:** six changes of the same alert in 30 minutes. The alert still shows on the incident; it just stops notifying until it calms down.
+
+**Quiet hours hold back warnings, never critical alerts,** in an IANA time zone (`time/tzdata` is embedded because the image has no zoneinfo), with windows that cross midnight.
+
+**Retention:** resolved incidents and alerts are kept 90 days.
+

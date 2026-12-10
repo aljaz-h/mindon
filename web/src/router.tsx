@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Outlet, useRouterState } from "@tanstack/react-router";
 import { clsx } from "clsx";
-import { TriangleAlert } from "lucide-react";
 import { useEffect } from "react";
 import { AddServerProvider } from "./components/AddServer";
 import { useMe, useSetupStatus } from "./components/auth";
@@ -12,6 +11,8 @@ import { ErrorBox } from "./components/ui";
 import { live } from "./lib/live";
 import { LoginPage, SetupPage } from "./pages/Auth";
 import { ContainersPage } from "./pages/Containers";
+import { IncidentDetailPage } from "./pages/IncidentDetail";
+import { IncidentsPage } from "./pages/Incidents";
 import { LogsPage } from "./pages/Logs";
 import { MonitorDetailPage } from "./pages/MonitorDetail";
 import { MonitorsPage } from "./pages/Monitors";
@@ -20,7 +21,6 @@ import { ServerDetailPage } from "./pages/ServerDetail";
 import { ServersPage } from "./pages/Servers";
 import { SettingsPage } from "./pages/Settings";
 import { PublicStatusPage, customDomainSlug } from "./pages/PublicStatus";
-import { SoonPage } from "./pages/Soon";
 import { StatusPageEditor, StatusPagesPage } from "./pages/StatusPages";
 
 function Splash() {
@@ -106,12 +106,15 @@ const monitorRoute = createRoute({ getParentRoute: () => rootRoute, path: "/moni
 const incidentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/incidents",
-  component: () => (
-    <SoonPage title="Incidents" icon={<TriangleAlert size={28} />}>
-      One timeline per incident that links metrics, container events, logs and checks.
-    </SoonPage>
-  ),
+  validateSearch: (s: Record<string, unknown>): { tab?: "rules" | "silences" } => (s.tab === "rules" || s.tab === "silences" ? { tab: s.tab } : {}),
+  component: IncidentsRouteView,
 });
+const incidentRoute = createRoute({ getParentRoute: () => rootRoute, path: "/incidents/$id", component: IncidentDetailPage });
+
+function IncidentsRouteView() {
+  const { tab } = incidentsRoute.useSearch();
+  return <IncidentsPage tab={tab ?? "incidents"} />;
+}
 const statusRoute = createRoute({ getParentRoute: () => rootRoute, path: "/status-pages", component: StatusPagesPage });
 const statusEditRoute = createRoute({ getParentRoute: () => rootRoute, path: "/status-pages/$id", component: StatusPageEditor });
 // Public: rendered by Root without sign-in or app chrome.
@@ -131,6 +134,7 @@ const routeTree = rootRoute.addChildren([
   monitorsRoute,
   monitorRoute,
   incidentsRoute,
+  incidentRoute,
   statusRoute,
   statusEditRoute,
   publicStatusRoute,

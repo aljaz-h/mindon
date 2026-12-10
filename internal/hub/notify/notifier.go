@@ -111,7 +111,7 @@ func (n *Notifier) deliver(ctx context.Context, ch store.Channel, monitorID int6
 		case <-ctx.Done():
 		}
 	}
-	rec := store.Notification{ChannelID: ch.ID, Channel: ch.Name, MonitorID: monitorID, Kind: m.Kind, Title: m.Title, OK: err == nil}
+	rec := store.Notification{ChannelID: ch.ID, Channel: ch.Name, MonitorID: monitorID, IncidentID: m.Incident, Kind: m.Kind, Title: m.Title, OK: err == nil}
 	if err != nil {
 		rec.Error = err.Error()
 		n.log.Warn("notification failed", "channel", ch.Name, "err", err)

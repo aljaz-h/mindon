@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -82,15 +83,16 @@ func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 
 // Notification is a sent (or failed) notification.
 type Notification struct {
-	ID        int64  `json:"id"`
-	TS        int64  `json:"ts"`
-	ChannelID int64  `json:"channelId"`
-	Channel   string `json:"channel"`
-	MonitorID int64  `json:"monitorId"`
-	Kind      string `json:"kind"`
-	Title     string `json:"title"`
-	OK        bool   `json:"ok"`
-	Error     string `json:"error"`
+	ID         int64  `json:"id"`
+	TS         int64  `json:"ts"`
+	ChannelID  int64  `json:"channelId"`
+	Channel    string `json:"channel"`
+	MonitorID  int64  `json:"monitorId"`
+	IncidentID int64  `json:"incidentId,omitempty"`
+	Kind       string `json:"kind"`
+	Title      string `json:"title"`
+	OK         bool   `json:"ok"`
+	Error      string `json:"error"`
 }
 
 // AddNotification records a delivery attempt.
@@ -98,21 +100,33 @@ func (s *Store) AddNotification(ctx context.Context, n Notification) error {
 	if n.TS == 0 {
 		n.TS = now()
 	}
-	_, err := s.W.ExecContext(ctx, `INSERT INTO notification_log (ts, channel_id, channel, monitor_id, kind, title, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		n.TS, nullInt(n.ChannelID), n.Channel, nullInt(n.MonitorID), n.Kind, n.Title, n.OK, truncateStr(n.Error, 500))
+	_, err := s.W.ExecContext(ctx, `INSERT INTO notification_log (ts, channel_id, channel, monitor_id, incident_id, kind, title, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.TS, nullInt(n.ChannelID), n.Channel, nullInt(n.MonitorID), nullInt(n.IncidentID), n.Kind, n.Title, n.OK, truncateStr(n.Error, 500))
 	return err
 }
 
 // Notifications returns the newest notifications, optionally for a monitor.
 func (s *Store) Notifications(ctx context.Context, monitorID int64, limit int) ([]Notification, error) {
-	q := `SELECT id, ts, COALESCE(channel_id, 0), channel, COALESCE(monitor_id, 0), kind, title, ok, error FROM notification_log`
-	args := []any{}
 	if monitorID > 0 {
-		q += ` WHERE monitor_id = ?`
-		args = append(args, monitorID)
+		return s.notifications(ctx, `WHERE monitor_id = ?`, monitorID, limit)
 	}
-	q += ` ORDER BY id DESC LIMIT ?`
-	args = append(args, limit)
+	return s.notifications(ctx, ``, nil, limit)
+}
+
+// IncidentNotifications returns what was sent about an incident, oldest first.
+func (s *Store) IncidentNotifications(ctx context.Context, incidentID int64) ([]Notification, error) {
+	out, err := s.notifications(ctx, `WHERE incident_id = ?`, incidentID, 200)
+	slices.Reverse(out)
+	return out, err
+}
+
+func (s *Store) notifications(ctx context.Context, where string, arg any, limit int) ([]Notification, error) {
+	q := `SELECT id, ts, COALESCE(channel_id, 0), channel, COALESCE(monitor_id, 0), COALESCE(incident_id, 0), kind, title, ok, error FROM notification_log ` +
+		where + ` ORDER BY id DESC LIMIT ?`
+	args := []any{limit}
+	if arg != nil {
+		args = []any{arg, limit}
+	}
 	rows, err := s.R.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -121,7 +135,7 @@ func (s *Store) Notifications(ctx context.Context, monitorID int64, limit int) (
 	out := []Notification{}
 	for rows.Next() {
 		var n Notification
-		if err := rows.Scan(&n.ID, &n.TS, &n.ChannelID, &n.Channel, &n.MonitorID, &n.Kind, &n.Title, &n.OK, &n.Error); err != nil {
+		if err := rows.Scan(&n.ID, &n.TS, &n.ChannelID, &n.Channel, &n.MonitorID, &n.IncidentID, &n.Kind, &n.Title, &n.OK, &n.Error); err != nil {
 			return nil, err
 		}
 		out = append(out, n)

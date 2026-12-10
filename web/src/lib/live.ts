@@ -4,6 +4,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import { keys } from "./queries";
 import type {
   ContainerCounts,
+  Incident,
+  IncidentRow,
   ContainerRow,
   HostMetrics,
   HostSeries,
@@ -216,6 +218,19 @@ export function applyToCache(qc: QueryClient, msg: LiveMessage) {
       if (ev.source === "monitor") qc.invalidateQueries({ queryKey: keys.notifications });
       break;
     }
+    case "incident.update": {
+      const inc = msg.payload as Incident;
+      qc.setQueryData<Overview>(keys.overview, (o) => o && { ...o, incidents: patchIncidents(o.incidents ?? [], inc, true) });
+      for (const status of ["", "open", "resolved"]) {
+        qc.setQueryData<IncidentRow[]>(keys.incidents(status), (l) => l && patchIncidents(l, inc, status === "open", status === "resolved"));
+      }
+      // Counts and timelines come from the server.
+      qc.invalidateQueries({ queryKey: keys.incident(inc.id) });
+      qc.invalidateQueries({ queryKey: ["incidents"] });
+      qc.invalidateQueries({ queryKey: keys.rules });
+      qc.invalidateQueries({ queryKey: keys.notifications });
+      break;
+    }
     case "monitor.update": {
       const { id, monitor } = msg.payload as { id: number; monitor: Monitor | null };
       if (!monitor) {
@@ -230,6 +245,16 @@ export function applyToCache(qc: QueryClient, msg: LiveMessage) {
       break;
     }
   }
+}
+
+/** Updates an incident in a list. openOnly lists drop resolved incidents;
+ * resolvedOnly lists drop unresolved ones. Unknown incidents are added. */
+export function patchIncidents(list: IncidentRow[], inc: Incident, openOnly = false, resolvedOnly = false): IncidentRow[] {
+  const resolved = inc.status === "resolved";
+  if ((openOnly && resolved) || (resolvedOnly && !resolved)) return list.filter((r) => r.id !== inc.id);
+  const old = list.find((r) => r.id === inc.id);
+  if (!old) return [{ ...inc, alerts: 0, firing: 0, linked: "" }, ...list];
+  return list.map((r) => (r.id === inc.id ? { ...r, ...inc } : r));
 }
 
 /** Applies a live state update, keeping view-only fields and appending the

@@ -124,6 +124,7 @@ export interface MindonEvent {
 export interface Overview {
   systems: SystemView[];
   events: MindonEvent[];
+  incidents: IncidentRow[];
   totals: {
     servers: number;
     online: number;
@@ -369,6 +370,7 @@ export interface SentNotification {
   channelId: number;
   channel: string;
   monitorId: number;
+  incidentId?: number;
   kind: string;
   title: string;
   ok: boolean;
@@ -424,4 +426,134 @@ export interface PublicStatus {
   groups: { name: string; monitors: { id: number; name: string; status: MonitorStatus; uptime90d: number | null; bars: DayBar[] }[] }[];
   incidents: StatusIncident[];
   updatedAt: number;
+}
+
+// Phase 4: rules, alerts and incidents.
+
+export type AlertSeverity = "warn" | "bad";
+export type IncidentStatus = "open" | "acknowledged" | "resolved";
+
+export interface Incident {
+  id: number;
+  title: string;
+  status: IncidentStatus;
+  severity: AlertSeverity;
+  startedAt: number;
+  updatedAt: number;
+  resolvedAt: number;
+  ackedBy: string;
+  ackedAt: number;
+  silencedUntil: number;
+  rootMonitorId: number;
+  systemId: string;
+  containerName: string;
+  summary: string;
+  likelyCause: string;
+  causeDetail: string;
+  causeEvidence: string[];
+  notifiedSeverity: string;
+  lastAlertAt: number;
+}
+
+/** An incident in lists and the overview banner. */
+export interface IncidentRow extends Incident {
+  alerts: number;
+  firing: number;
+  linked: string;
+}
+
+export interface Alert {
+  id: number;
+  ruleId: number;
+  ruleName: string;
+  subject: string;
+  systemId: string;
+  containerName: string;
+  monitorId: number;
+  severity: AlertSeverity;
+  state: "firing" | "resolved";
+  startedAt: number;
+  resolvedAt: number;
+  value: number | null;
+  text: string;
+  flapping: boolean;
+  silenced: boolean;
+  incidentId: number;
+}
+
+export type TimelineSource = "metrics" | "container" | "logs" | "uptime" | "alert" | "user" | "notify";
+
+export interface IncidentEvent {
+  id: number;
+  incidentId: number;
+  ts: number;
+  source: TimelineSource;
+  kind: string;
+  text: string;
+  detail?: string;
+  ref?: string;
+}
+
+export interface LinkedItem {
+  kind: "monitor" | "container" | "host";
+  id: string;
+  name: string;
+  status: "ok" | "warn" | "bad";
+  detail: string;
+}
+
+export interface IncidentDetail {
+  incident: Incident;
+  alerts: Alert[];
+  events: IncidentEvent[];
+  notifications: SentNotification[];
+  linked: LinkedItem[];
+  memory: { label: string; ts: number[]; values: number[]; peak: number; marker: number } | null;
+  statusPages: { id: number; title: string }[];
+}
+
+export interface RuleMetric {
+  scope: "system" | "container" | "monitor";
+  name: string;
+  label: string;
+  unit: string;
+  binary: boolean;
+}
+
+export interface AlertRule {
+  id: number;
+  name: string;
+  scope: "system" | "container" | "monitor";
+  systemId: string;
+  containerName: string;
+  monitorId: number;
+  metric: string;
+  operator: ">" | "<";
+  threshold: number;
+  forSec: number;
+  severity: AlertSeverity;
+  enabled: boolean;
+  channels: number[];
+  builtin?: string;
+  createdAt: number;
+}
+
+export interface Silence {
+  id: number;
+  systemId: string;
+  containerName: string;
+  monitorId: number;
+  ruleId: number;
+  startsAt: number;
+  endsAt: number;
+  reason: string;
+  createdBy: string;
+  createdAt: number;
+}
+
+export interface QuietHours {
+  enabled: boolean;
+  from: string;
+  to: string;
+  tz: string;
 }

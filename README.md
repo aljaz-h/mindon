@@ -73,11 +73,15 @@ This builds everything and starts the hub with five fake servers, 43 containers,
 | **Container actions** | Start, stop, restart, pull & recreate, remove (with confirmation) and a shell in the browser (xterm.js). Off by default, turned on per server, admins only, every action in the audit log. |
 | **Monitors** | HTTP(S) (status codes, keyword, JSON path, headers, body, basic/bearer auth), TCP port, ping, DNS, SSL certificate expiry, domain expiry (RDAP), push/heartbeat URLs for cron jobs, and Docker container running/healthy. Per-monitor interval, retries before "down", a faster retry interval while confirming, jittered scheduling, response-time history (1h to 90d), groups, tags and maintenance windows (one-off, daily or weekly). |
 | **Suggestions** | Mindon reads your containers' published ports, Traefik `Host()` rules, Caddy labels and health checks and offers ready-made monitors, already linked to the container. |
-| **Notifications** | Discord, Slack, Telegram, ntfy, Gotify, email (SMTP) and webhooks with your own body template. A test button per channel. One message when a monitor goes down, one when it's back up, never one per check. Channel settings are encrypted at rest. |
+| **Notifications** | Discord, Slack, Telegram, ntfy, Gotify, email (SMTP) and webhooks with your own body template. A test button per channel. One message when an incident opens, one if it gets worse, one when it's over; never one per check or per related alert. Channel settings are encrypted at rest. |
+| **Incidents** | When something breaks, related alerts become one incident with a timeline from 15 minutes before: the memory climb, the OOM kill, the error in the logs, the failed check, and a likely cause with its evidence ("Container api hit its memory limit"). Acknowledge, silence, add notes, or post to a status page. A red banner on the overview while it lasts. |
+| **Alert rules** | Thresholds with a "for" time on all or specific servers, containers and monitors: CPU, memory, disk, temperature, offline, container memory against its limit, crashes, restart loops, failing health checks, response time, certificate days. Flapping alerts mute themselves; silences and quiet hours (warnings only) keep the night quiet. |
 | **Status pages** | Public pages at `/status/<name>` or on your own domain: groups, 90-day uptime bars, incident posts, light, dark or automatic theme. Visitors never see URLs, hosts or error messages. |
 | **Agents** | One-command enrollment with single-use tokens that expire in an hour, permanent per-agent keys stored hashed, revoke by removing the server, 10 minutes of buffering while the hub is unreachable, reconnect with backoff and jitter. |
 | **Live everything** | One multiplexed WebSocket per browser tab; nothing reloads. |
-| **⌘K** | Jump to any server, container or page; `g o`, `g s`, `g c`, `g l`, `g m` shortcuts; `/` searches the log pane. |
+| **⌘K** | Jump to any server, container or page; `g o`, `g s`, `g c`, `g l`, `g m`, `g i` shortcuts; `/` searches the log pane. |
+
+<p align="center"><img src="docs/screenshots/incident.png" alt="Incident timeline: API is down, with the OOM kill, exit code 137, failed checks and heap errors from the logs, the likely cause 'Container api hit its memory limit', a memory sparkline and the linked monitor, container and host" width="900"></p>
 
 <p align="center"><img src="docs/screenshots/server.png" alt="Server detail page with six metric charts and a containers table" width="900"></p>
 
@@ -98,7 +102,7 @@ This builds everything and starts the hub with five fake servers, 43 containers,
 | Stored, searchable logs | ✅ | – | – | – |
 | Uptime checks, notifications and status pages | ✅ | – | – | ✅ |
 | Monitors suggested from your containers | ✅ | – | – | – |
-| Incidents that link checks, containers, logs and metrics | Phase 4 | – | – | – |
+| Incidents that link checks, containers, logs and metrics | ✅ | – | – | – |
 | Agents dial out (no open ports) | ✅ | optional | – | n/a |
 | Containers to run for a single server | 1 | 2 | 1 | 1 |
 
@@ -194,7 +198,7 @@ Layout: `cmd/hub` and `cmd/agent` are the two binaries; `internal/agent` holds t
 1. ✅ Hub, local agent, remote agents, live metrics
 2. ✅ Logs: live tail, search, optional storage with retention, log alerts, container actions and shell
 3. ✅ Uptime checks, notifications (Discord, Telegram, ntfy, Gotify, Slack, email, webhooks), public status pages
-4. Alert rules and incidents: one timeline that links metrics, container events, logs and checks, with a likely cause
+4. ✅ Alert rules and incidents: one timeline that links metrics, container events, logs and checks, with a likely cause
 5. Polish: roles, 2FA, OIDC, API keys, backups, Prometheus endpoint, PWA
 
 ## License

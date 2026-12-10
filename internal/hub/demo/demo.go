@@ -150,7 +150,29 @@ func (d *Demo) Start(ctx context.Context) error {
 			d.startAgent(p)
 		}
 	}
+	d.replayCrash(ctx, time.Now())
 	return nil
+}
+
+// replayCrash records a fresh OOM kill of nas-01's api container, so the
+// demo always has a recent incident to look at: the API monitor fails, the
+// container rules fire, and the correlator finds the memory limit.
+func (d *Demo) replayCrash(ctx context.Context, now time.Time) {
+	const sys = "demo-nas-01"
+	recent, _ := d.st.Events(ctx, store.EventFilter{SystemID: sys, Kind: "container.oom", Since: now.Add(-15 * time.Minute).UnixMilli()}, 1)
+	if len(recent) > 0 {
+		return
+	}
+	cid := d.st.ContainerIDByName(ctx, sys, "api")
+	at := func(back time.Duration) int64 { return now.Add(-back).UnixMilli() }
+	for _, e := range []store.Event{
+		{TS: at(25 * time.Second), Source: "container", Kind: "container.oom", Severity: "bad", Text: "Container api ran out of memory (OOMKilled)"},
+		{TS: at(24 * time.Second), Source: "container", Kind: "container.die", Severity: "bad", Text: "Container api exited (code 137)"},
+		{TS: at(20 * time.Second), Source: "container", Kind: "container.restart", Severity: "warn", Text: "Container api restarted"},
+	} {
+		e.SystemID, e.ContainerID = sys, cid
+		d.in.AddEvent(ctx, e)
+	}
 }
 
 func (d *Demo) seed(ctx context.Context, ps []*profile) error {

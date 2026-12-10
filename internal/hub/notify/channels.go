@@ -108,14 +108,18 @@ func (c Config) Validate(typ string) error {
 
 // Message is what gets sent.
 type Message struct {
-	Kind    string    `json:"kind"`  // down, up, test, log_alert
+	Kind    string    `json:"kind"`  // down, warn, up, test, log_alert
 	Title   string    `json:"title"` // "api.example.com is down"
 	Body    string    `json:"message"`
 	Monitor string    `json:"monitor,omitempty"`
 	Target  string    `json:"target,omitempty"` // URL or host checked
 	Status  string    `json:"status,omitempty"` // up, down
-	Link    string    `json:"link,omitempty"`   // the monitor in Mindon
+	Link    string    `json:"link,omitempty"`   // the monitor or incident in Mindon
 	Time    time.Time `json:"time"`
+	// Incident is the incident this message is about (0 = none).
+	Incident int64 `json:"incident,omitempty"`
+	// Severity is warn or bad for incident messages.
+	Severity string `json:"severity,omitempty"`
 }
 
 func (m Message) emoji() string {
@@ -124,7 +128,7 @@ func (m Message) emoji() string {
 		return "🔴"
 	case "up":
 		return "🟢"
-	case "log_alert":
+	case "log_alert", "warn":
 		return "🟠"
 	}
 	return "🔔"
@@ -146,13 +150,13 @@ var funcs = template.FuncMap{
 }
 
 // DefaultWebhookBody is used when a webhook has no template.
-const DefaultWebhookBody = `{"kind": {{json .Kind}}, "title": {{json .Title}}, "message": {{json .Body}}, "monitor": {{json .Monitor}}, "target": {{json .Target}}, "status": {{json .Status}}, "link": {{json .Link}}, "time": {{json .Time}}}`
+const DefaultWebhookBody = `{"kind": {{json .Kind}}, "title": {{json .Title}}, "message": {{json .Body}}, "monitor": {{json .Monitor}}, "target": {{json .Target}}, "status": {{json .Status}}, "link": {{json .Link}}, "incident": {{json .Incident}}, "severity": {{json .Severity}}, "time": {{json .Time}}}`
 
 // Send delivers one message on one channel.
 func Send(ctx context.Context, hc *http.Client, typ string, c Config, m Message) error {
 	switch typ {
 	case "discord":
-		color := map[string]int{"down": 0xf87171, "up": 0x4ade80, "log_alert": 0xfbbf24}[m.Kind]
+		color := map[string]int{"down": 0xf87171, "up": 0x4ade80, "log_alert": 0xfbbf24, "warn": 0xfbbf24}[m.Kind]
 		if color == 0 {
 			color = 0x60a5fa
 		}

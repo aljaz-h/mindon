@@ -311,3 +311,67 @@ func (s *Store) ContainerSeries(ctx context.Context, containerID int64, r Range,
 	}
 	return out, rows.Err()
 }
+
+// HostPoint is one raw host sample, for incident correlation.
+type HostPoint struct {
+	TS        int64   `json:"ts"`
+	CPU       float64 `json:"cpu"`
+	MemPct    float64 `json:"memPct"`
+	DiskPct   float64 `json:"diskPct"`
+	MemUsed   float64 `json:"memUsed"`
+	MemTotal  float64 `json:"memTotal"`
+	DiskUsed  float64 `json:"diskUsed"`
+	DiskTotal float64 `json:"diskTotal"`
+}
+
+// HostWindow returns raw host samples in [from, to] (unix ms).
+func (s *Store) HostWindow(ctx context.Context, systemID string, from, to int64) ([]HostPoint, error) {
+	rows, err := s.R.QueryContext(ctx, `SELECT ts, cpu, mem_used, mem_total, disk_used, disk_total FROM metrics_host_raw
+		WHERE system_id = ? AND ts BETWEEN ? AND ? ORDER BY ts`, systemID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("host window: %w", err)
+	}
+	defer rows.Close()
+	out := []HostPoint{}
+	for rows.Next() {
+		var p HostPoint
+		if err := rows.Scan(&p.TS, &p.CPU, &p.MemUsed, &p.MemTotal, &p.DiskUsed, &p.DiskTotal); err != nil {
+			return nil, err
+		}
+		if p.MemTotal > 0 {
+			p.MemPct = p.MemUsed / p.MemTotal * 100
+		}
+		if p.DiskTotal > 0 {
+			p.DiskPct = p.DiskUsed / p.DiskTotal * 100
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// ContainerPoint is one raw container sample.
+type ContainerPoint struct {
+	TS       int64   `json:"ts"`
+	CPU      float64 `json:"cpu"`
+	Mem      float64 `json:"mem"`
+	MemLimit float64 `json:"memLimit"`
+}
+
+// ContainerWindow returns raw samples of a container in [from, to].
+func (s *Store) ContainerWindow(ctx context.Context, containerID int64, from, to int64) ([]ContainerPoint, error) {
+	rows, err := s.R.QueryContext(ctx, `SELECT ts, cpu, mem, mem_limit FROM metrics_container_raw
+		WHERE container_id = ? AND ts BETWEEN ? AND ? ORDER BY ts`, containerID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("container window: %w", err)
+	}
+	defer rows.Close()
+	out := []ContainerPoint{}
+	for rows.Next() {
+		var p ContainerPoint
+		if err := rows.Scan(&p.TS, &p.CPU, &p.Mem, &p.MemLimit); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

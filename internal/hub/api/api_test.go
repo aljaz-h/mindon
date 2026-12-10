@@ -21,6 +21,7 @@ import (
 	"github.com/aljaz-h/mindon/internal/agent"
 	"github.com/aljaz-h/mindon/internal/hub/config"
 	"github.com/aljaz-h/mindon/internal/hub/gateway"
+	"github.com/aljaz-h/mindon/internal/hub/incidents"
 	"github.com/aljaz-h/mindon/internal/hub/ingest"
 	"github.com/aljaz-h/mindon/internal/hub/live"
 	"github.com/aljaz-h/mindon/internal/hub/logs"
@@ -28,6 +29,7 @@ import (
 	"github.com/aljaz-h/mindon/internal/hub/monitor"
 	"github.com/aljaz-h/mindon/internal/hub/notify"
 	"github.com/aljaz-h/mindon/internal/hub/relay"
+	"github.com/aljaz-h/mindon/internal/hub/rules"
 	"github.com/aljaz-h/mindon/internal/hub/secretbox"
 	"github.com/aljaz-h/mindon/internal/hub/store"
 )
@@ -68,9 +70,12 @@ func newTestHub(t *testing.T) *testHub {
 	notifier.Backoff = nil
 	checker := &monitor.Checker{}
 	eng := monitor.New(st, checker, notifier, broker, in.AddEvent, log)
+	mgr := incidents.New(st, notifier, broker, log)
+	mgr.Correlator = incidents.NewCorrelator(st, nil)
+	rules.HookMonitors(eng, mgr, log)
 	go func() { _ = eng.Run(lctx) }()
 	srv := &Server{Cfg: config.Config{}, Store: st, Ingest: in, Live: broker, Gateway: gateway.New(st, in, rl, log), Relay: rl, Logs: lg,
-		Monitors: eng, Checker: checker, Notifier: notifier, Log: log, InstallSh: []byte("#!/bin/sh")}
+		Monitors: eng, Checker: checker, Notifier: notifier, Incidents: mgr, Log: log, InstallSh: []byte("#!/bin/sh")}
 	eng.BaseURL = srv.BaseURL
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)

@@ -1,15 +1,18 @@
+import { Link } from "@tanstack/react-router";
 import { Activity, Server } from "lucide-react";
 import { clsx } from "clsx";
 import type { ReactNode } from "react";
 import { useAddServer } from "../components/AddServer";
 import { canManage, useMe } from "../components/auth";
+import { clockDuration } from "../components/incidents/bits";
+import { CheckStrip, MonitorStatusDot } from "../components/monitors/bits";
 import { PageHeader } from "../components/PageHeader";
 import { SystemsTable, SystemsTableSkeleton } from "../components/SystemsTable";
 import { Button, Card, CardHeader, EmptyState, ErrorBox, Skeleton, StatusDot } from "../components/ui";
 import { clock, dateTime, timeAgo } from "../lib/format";
 import { useLiveStatus, useNow } from "../lib/hooks";
-import { useOverview } from "../lib/queries";
-import type { MindonEvent, Overview } from "../lib/types";
+import { useMonitors, useOverview } from "../lib/queries";
+import type { IncidentRow, MindonEvent, Overview } from "../lib/types";
 
 function SummaryCard({ label, value, unit, foot, footClass }: { label: string; value: ReactNode; unit?: string; foot: ReactNode; footClass?: string }) {
   return (
@@ -20,6 +23,102 @@ function SummaryCard({ label, value, unit, foot, footClass }: { label: string; v
         {unit && <span className="text-[20px] font-medium text-muted">{unit}</span>}
       </p>
       <p className={clsx("mt-3 text-[15px]", footClass ?? "text-muted")}>{foot}</p>
+    </Card>
+  );
+}
+
+function MonitorsSummary() {
+  const monitors = useMonitors();
+  const list = (monitors.data ?? []).filter((m) => m.enabled);
+  const up = list.filter((m) => m.status === "up").length;
+  const down = list.filter((m) => m.status === "down");
+  return (
+    <SummaryCard
+      label="Monitors"
+      value={monitors.data ? up : "—"}
+      unit={`/ ${list.length} up`}
+      foot={!monitors.data ? "Loading…" : list.length === 0 ? "No monitors yet" : down.length ? `${down.map((m) => m.name).join(", ")} down` : "All checks passing"}
+      footClass={down.length ? "text-bad" : list.length ? "text-ok" : undefined}
+    />
+  );
+}
+
+/** The red banner for ongoing incidents, with what was linked to them. */
+function IncidentBanner({ incidents, now }: { incidents: IncidentRow[]; now: number }) {
+  if (!incidents?.length) return null;
+  return (
+    <div className="mb-8 space-y-3">
+      {incidents.slice(0, 3).map((i) => (
+        <Link
+          key={i.id}
+          to="/incidents/$id"
+          params={{ id: String(i.id) }}
+          role="alert"
+          className={clsx(
+            "flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[12px] border px-5 py-4 hover:brightness-110",
+            i.severity === "bad" ? "border-bad/40 bg-[#1f0d0e]" : "border-warn/40 bg-[#1a1608]",
+          )}
+        >
+          <StatusDot level={i.severity} pulse={i.status === "open"} />
+          <span className="text-[16px] font-semibold">
+            {i.title} <span className="font-normal text-muted">· {clockDuration(now - i.startedAt)}</span>
+          </span>
+          {i.linked && (
+            <span className="min-w-0 flex-1 truncate text-[15px] text-muted">
+              <span className="text-text">Linked:</span> {i.linked}
+            </span>
+          )}
+          <span className="ml-auto whitespace-nowrap text-[15px] text-link">Open timeline →</span>
+        </Link>
+      ))}
+      {incidents.length > 3 && (
+        <Link to="/incidents" className="block text-sm text-link hover:underline">
+          {incidents.length - 3} more ongoing →
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function MonitorsCard({ now }: { now: number }) {
+  const q = useMonitors();
+  const list = (q.data ?? []).filter((m) => m.enabled);
+  list.sort((a, b) => Number(b.status === "down") - Number(a.status === "down") || a.name.localeCompare(b.name));
+  return (
+    <Card>
+      <CardHeader title="Monitors" right="Last 40 checks" />
+      {!q.data ? (
+        <div className="space-y-3 px-6 pb-6">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-6" />
+          ))}
+        </div>
+      ) : list.length === 0 ? (
+        <EmptyState
+          icon={<Activity size={28} />}
+          title="No monitors yet"
+          action={
+            <Link to="/monitors" className="text-link hover:underline">
+              Add a monitor →
+            </Link>
+          }
+        >
+          HTTP, TCP, ping, DNS, certificate and heartbeat checks, linked to the container and host behind them.
+        </EmptyState>
+      ) : (
+        <ul className="px-6 pb-4">
+          {list.slice(0, 10).map((m) => (
+            <li key={m.id} className="border-t border-divider first:border-t-0">
+              <Link to="/monitors/$id" params={{ id: String(m.id) }} className="flex items-center gap-4 py-3 hover:text-link">
+                <MonitorStatusDot status={m.status} />
+                <span className="w-40 shrink-0 truncate text-[16px]">{m.name}</span>
+                <CheckStrip checks={m.recent} slots={40} className="h-6 min-w-0 flex-1" />
+                <span className="w-20 shrink-0 text-right text-sm tabular text-muted">{m.lastCheckAt ? timeAgo(m.lastCheckAt, now) : "—"}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </Card>
   );
 }
@@ -45,8 +144,14 @@ function Summary({ data }: { data: Overview }) {
         foot={stopped.length ? stopped.join(" · ") : c.total ? "All running" : "No containers found"}
         footClass={c.restarting || c.unhealthy ? "text-warn" : undefined}
       />
-      <SummaryCard label="Monitors" value="—" foot="Uptime checks are coming in a later release" />
-      <SummaryCard label="Log errors (1h)" value="—" foot="Log search is coming in a later release" />
+      <MonitorsSummary />
+      <SummaryCard
+        label="Incidents"
+        value={data.incidents?.length ?? 0}
+        unit="ongoing"
+        foot={data.incidents?.length ? data.incidents.map((i) => i.title).join(", ") : "Nothing needs attention"}
+        footClass={data.incidents?.length ? "text-bad" : "text-ok"}
+      />
     </div>
   );
 }
@@ -97,6 +202,7 @@ export function OverviewPage() {
           )
         }
       />
+      {data && <IncidentBanner incidents={data.incidents} now={now} />}
       {q.error ? (
         <ErrorBox error={q.error} />
       ) : !data ? (
@@ -127,12 +233,7 @@ export function OverviewPage() {
       </Card>
 
       <div className="grid grid-cols-1 gap-8 xl:grid-cols-[3fr_2fr]">
-        <Card>
-          <CardHeader title="Monitors" right="Last 40 checks" />
-          <EmptyState icon={<Activity size={28} />} title="Uptime monitors are on the way">
-            HTTP, TCP, ping, DNS, certificate and heartbeat checks, linked to the container and host behind them, arrive in a later release.
-          </EmptyState>
-        </Card>
+        <MonitorsCard now={now} />
         <Card>
           <CardHeader title="Recent events" />
           {data ? <EventFeed events={data.events} now={now} /> : <div className="space-y-3 px-6 pb-6">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-5" />)}</div>}
