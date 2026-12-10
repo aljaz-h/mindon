@@ -10,12 +10,18 @@ permissions:
 
 jobs:
   go:
+    # The hub embeds web/dist, which isn't committed: use the web job's build.
+    needs: [web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
       - name: Lint
         run: make lint
       - name: Pull the image the Docker integration tests use
