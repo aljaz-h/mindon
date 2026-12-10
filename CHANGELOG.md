@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.5.0 (unreleased): Phase 5, polish
+## 0.5.0 (2026-12-10): Phase 5, polish
+
+The first published release: it also includes everything from the earlier phases (0.1.0 to 0.4.0 in CHANGELOG.md), which were never released on their own.
 
 ### Added
 - **Roles:** admin, editor (monitors, rules, status pages, incidents) and viewer (read-only), enforced on every route. Settings → Users (admins): add people with an initial password, change roles, reset sign-in (new password, 2FA off, sessions ended), remove. The last admin can't be demoted or removed.

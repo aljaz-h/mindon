@@ -64,7 +64,7 @@ function IncidentBanner({ incidents, now }: { incidents: IncidentRow[]; now: num
             {i.title} <span className="font-normal text-muted">· {clockDuration(now - i.startedAt)}</span>
           </span>
           {i.linked && (
-            <span className="min-w-0 flex-1 truncate text-[15px] text-muted">
+            <span className="min-w-0 basis-full truncate text-[15px] text-muted md:flex-1 md:basis-auto">
               <span className="text-text">Linked:</span> {i.linked}
             </span>
           )}

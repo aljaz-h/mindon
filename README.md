@@ -100,6 +100,10 @@ This builds everything and starts the hub with five fake servers, 43 containers,
 
 <p align="center"><img src="docs/screenshots/status-page.png" alt="Public status page in light theme: overall state, an open incident, and 90-day uptime bars per service" width="700"></p>
 
+<p align="center"><img src="docs/screenshots/settings.png" alt="Settings, API tab: two API keys, one viewer key for Prometheus and one editor key for Home Assistant with an expiry date, and a link to the OpenAPI reference" width="900"></p>
+
+<p align="center"><img src="docs/screenshots/phone.png" alt="Mindon on a phone: a top bar with menu and search, the overview with a red 'API is down' banner linked to the container that hit its memory limit" width="320"></p>
+
 ## How it compares
 
 | | Mindon | Beszel | Dozzle | Uptime Kuma |
