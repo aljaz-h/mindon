@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.0 (unreleased): Phase 2, logs
+
+### Added
+- **Logs viewer** (`/logs`, `g l`): containers grouped by server with ranked fuzzy find; live tail of the last 300 lines, then follow; plain and regex search with highlighting (`/` focuses it); level chips with counts; level detection from JSON/logfmt fields, `ERROR`/`WARN`/`[error]`-style prefixes, glog and Postgres formats, and stderr; multi-line stack traces grouped into one entry; expand a line for pretty JSON, stream and full timestamp; pause and resume (scrolling up pauses, "Latest" jumps back); split view with 2–4 panes, kept in the URL; download what's on screen or the stored history as `.log`; timestamps in the browser's time zone.
+- **Stored logs**, per server or per container: one SQLite file per day (`/data/logs/YYYY-MM-DD.db`) with `lines(container_id, ts, stream, level, msg)` and an FTS5 index; retention in whole days (default 7) and a per-day size cap (default 500 MB); stored search; **Jump to time** shows the lines around any moment; followers resume after restarts and reconnects without gaps or duplicates.
+- **Log pattern alerts:** regex + count within a window, per server and optionally per container, with a cooldown; firings appear in the events feed and on the container's log pane.
+- **Container actions:** start, stop, restart, pull & recreate (only when the image changed, with rollback on failure), remove with confirmation, and a browser shell (xterm.js over WebSocket exec). Off by default, enabled per server, admins only, every attempt in the new **audit log** (Settings). Agents can refuse all actions with `DISABLE_ACTIONS=true` (`MINDON_DISABLE_ACTIONS` for the hub's own host) and never act on their own container.
+- **Protocol:** hub → agent `logs.subscribe`, `logs.unsubscribe`, `action.run`, `exec.start|input|resize|close`; agent → hub `logs.chunk`, `action.result`, `exec.output|exit`. Agents announce `features` in `hello`, so older agents get a clear "update the agent" message.
+- Server detail: Settings card (actions, log storage), a Logs button per container and a per-container "Store logs" choice. ⌘K lists the Logs page and opens any container's logs.
+- Demo mode: realistic logs for every container (JSON access logs, Postgres, Redis, stack traces, an OOM-ing `api`), a week of stored history on `nas-01` and an example alert.
+
+### Verified
+- **Tailing 1,000 lines/s stays smooth:** Playwright against a container printing 1,000 lines/s for 13 s: 602 frames in 10 s, p95 frame 16.7 ms, max 16.8 ms, no long tasks, 48 rows in the DOM with 13,400 lines buffered.
+- **Stored search over 7 days / 5 M lines < 1 s:** 792 MB across 7 day files; common word, all containers 2 ms; rare words, one container 110 ms; word + level, one container 181 ms; no match 3 ms; latest lines 2 ms (`MINDON_LOGBENCH=1 go test ./internal/hub/logstore -run TestSearchBenchmark -v`).
+- Images: hub 33.1 MB, agent 10.7 MB. Hub idle RAM in Docker 45 MiB.
+- Actions against a real Docker daemon: logs (multiplexed and TTY), start/stop/restart/remove, exec with resize and exit code, pull & recreate onto a new image; the hub refuses to restart its own container.
+
 ## 0.1.0 (unreleased): Phase 1, hub, local agent and live metrics
 
 ### Added

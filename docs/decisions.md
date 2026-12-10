@@ -43,3 +43,33 @@ Choices made where the spec left room, following its rule: pick the simpler opti
 **Container actions are not in the UI yet.** The mockup's Logs / Restart buttons belong to Phase 2; the containers table's ⋯ menu offers copy actions for now.
 
 **License: MIT**, like Beszel, Dozzle and Uptime Kuma. Change before the first public release if you prefer AGPL.
+
+## Phase 2
+
+**Agents stream logs; the hub never touches remote sockets.** The hub sends `logs.subscribe` (container, since, tail, follow) and the agent answers with `logs.chunk` batches (every 100 ms, or 500 lines, or 256 KB). Browser tails, stored-log followers and pattern alerts all use the same stream. The built-in local agent is wired to the same relay in-process, so local and remote containers behave identically.
+
+**ANSI colour codes are stripped in the agent.** Colours would need a terminal renderer in every row and break search and level detection. The shell (xterm.js) still shows colours.
+
+**Level detection order.** A JSON or logfmt `level` field wins, then a leading word (`ERROR`, `[warn]`, `E0102`, Postgres `LOG:`/`ERROR:`), then stderr counts as error. Unlabelled stderr as "error" over-reports for apps that log everything to stderr, but those almost always prefix a level, which wins; and the spec lists stderr as a signal.
+
+**Stack traces are grouped in the browser, not the agent.** Continuation lines (indented, `at …`, `Caused by`, Python `Traceback` bodies) within 2 seconds on the same stream join the previous entry. Doing it in the browser keeps stored lines one-per-line for search and keeps the agent simple.
+
+**Stored logs: one SQLite file per UTC day with a contentless FTS5 index.** `logs/YYYY-MM-DD.db` holds `lines(container_id, ts, stream, level, msg)` and `lines_fts(msg, tags)`. The FTS table stores no copy of the text (`content=''`), which roughly halves disk use. `tags` holds `c<containerId> l<levelRank>` tokens so container and level filters run inside the index; without them a rare word in one container made SQLite scan the container index and run FTS per row (minutes). Words are prefix-matched. Retention deletes whole files, which is instant and returns disk space without `VACUUM`. Measured: 5 M lines over 7 days, 792 MB, searches 2–181 ms.
+
+**Retention and the daily cap are global, storage is per server and per container.** The spec says "per server/container"; we made the switch per server with a per-container override (inherit / always / never), and kept one retention and one daily size cap for the whole hub, because separate retention per container means separate files or per-row deletes, which loses the "delete a whole day" property. When the day's cap is reached, further lines that day are dropped and a single event says so.
+
+**Regex search over stored logs scans with a time budget.** Regexes can't use the FTS index. The hub scans newest-first and stops after 3 seconds or the result limit, and the UI says the result is partial. Plain words use the index.
+
+**Followers resume, never duplicate.** A stored/alerted container is followed by a hub-side stream that restarts from the last stored timestamp + 1 ms (at most one hour back) after a restart, reconnect or hub reboot. Pattern alerts ignore lines older than their window so a resume can't fire a burst of stale matches.
+
+**Pattern alerts create events, not notifications, in Phase 2.** Notifications (Discord, ntfy, …) arrive with Phase 3; the alert already records `last_fired_at` and respects a cooldown so Phase 3 can send exactly one message per firing.
+
+**Container actions are gated three times.** (1) Per-server switch, off by default, admin-only to change. (2) Admin role on every request; every attempt, allowed or refused, goes to `audit_log`. (3) The agent can refuse everything with `DISABLE_ACTIONS` and always refuses to stop, restart or remove the container it runs in (detected from `/proc/self/mountinfo` or the container hostname). `:ro` on the Docker socket is not a security boundary, so the README says so plainly.
+
+**"Pull and recreate" only recreates when the image changed.** It pulls, compares image IDs, and if different: clones the container's config, host config and networks, renames the old container to `name-mindon-old`, creates and starts the new one, then removes the old. On any failure the old container is renamed back and restarted. Compose labels are kept, so `docker compose` still recognises the container.
+
+**Shells run `bash`, falling back to `sh`, as the container's default user.** The browser talks binary WebSocket frames to the hub, which relays `exec.*` messages to the agent, which hijacks Docker's exec stream. Resize is a JSON text frame. Shell sessions are audited at open; keystrokes are not recorded.
+
+**The live view keeps at most 20,000 entries per pane.** Older entries are dropped (trimmed to 16,000 in one go to avoid per-line array shifts). Rendering is virtualised with `@tanstack/react-virtual`; at 1,000 lines/s the e2e test measures 60 fps with about 50 rows in the DOM. xterm.js is loaded only when a shell opens, so it adds nothing to the main bundle.
+
+**Logs page URL holds the panes** (`/logs?c=12,15`), so a split view can be bookmarked or shared within the team.

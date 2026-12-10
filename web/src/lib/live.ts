@@ -49,6 +49,13 @@ class LiveClient {
     this.ws = null;
   }
 
+  /** Sends a message if the socket is open; returns false otherwise. */
+  send(msg: unknown): boolean {
+    if (this.ws?.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(JSON.stringify(msg));
+    return true;
+  }
+
   subscribe(fn: Listener) {
     this.listeners.add(fn);
     return () => {
@@ -188,6 +195,7 @@ export function applyToCache(qc: QueryClient, msg: LiveMessage) {
       });
       qc.setQueryData<SystemView[]>(keys.systems, (l) => l?.map((s) => patchSystem(s, sys.id, sys)));
       qc.setQueryData<SystemDetail>(keys.system(sys.id), (d) => d && { ...d, ...sys });
+      qc.invalidateQueries({ queryKey: ["container"] });
       break;
     }
     case "system.delete": {
@@ -202,6 +210,7 @@ export function applyToCache(qc: QueryClient, msg: LiveMessage) {
       if (ev.systemId) {
         qc.setQueryData<SystemDetail>(keys.system(ev.systemId), (d) => d && { ...d, events: [ev, ...d.events].slice(0, 20) });
       }
+      if (ev.containerId && ev.kind === "logs.alert") qc.invalidateQueries({ queryKey: keys.container(ev.containerId) });
       break;
     }
   }

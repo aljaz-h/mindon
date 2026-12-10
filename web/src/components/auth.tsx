@@ -32,3 +32,8 @@ export function useSetupStatus() {
 export function canManage(me: Me | null | undefined) {
   return me?.user.role === "admin";
 }
+
+/** Editors can change monitoring settings; only admins act on containers. */
+export function canEdit(me: Me | null | undefined) {
+  return me?.user.role === "admin" || me?.user.role === "editor";
+}

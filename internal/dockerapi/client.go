@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -25,6 +24,7 @@ type Client struct {
 	http   *http.Client
 	stream *http.Client
 	base   string
+	path   string
 }
 
 // New returns a client for the unix socket at path.
@@ -38,6 +38,7 @@ func New(path string) *Client {
 		http:   &http.Client{Transport: tr, Timeout: 15 * time.Second},
 		stream: &http.Client{Transport: tr},
 		base:   "http://docker",
+		path:   path,
 	}
 }
 
@@ -48,23 +49,7 @@ func SocketAvailable(path string) bool {
 }
 
 func (c *Client) getJSON(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("docker GET %s: %w", path, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("docker GET %s: %s: %s", path, resp.Status, b)
-	}
-	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return fmt.Errorf("docker GET %s: decode: %w", path, err)
-	}
-	return nil
+	return c.do(ctx, c.http, http.MethodGet, path, nil, out)
 }
 
 // Info is a subset of GET /info.
@@ -124,8 +109,15 @@ func (c *Client) Containers(ctx context.Context) ([]Container, error) {
 
 // Inspect is a subset of GET /containers/{id}/json.
 type Inspect struct {
-	RestartCount int `json:"RestartCount"`
-	State        struct {
+	ID           string `json:"Id"`
+	Name         string `json:"Name"`
+	Image        string `json:"Image"` // image ID the container was created from
+	RestartCount int    `json:"RestartCount"`
+	Config       struct {
+		Image string `json:"Image"` // the reference it was created with, e.g. nginx:1.27
+		Tty   bool   `json:"Tty"`
+	} `json:"Config"`
+	State struct {
 		Status     string `json:"Status"`
 		OOMKilled  bool   `json:"OOMKilled"`
 		ExitCode   int    `json:"ExitCode"`

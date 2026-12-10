@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aljaz-h/mindon/internal/protocol"
 )
@@ -29,17 +30,34 @@ type System struct {
 	Status       string `json:"status"`
 	LastSeenAt   int64  `json:"lastSeenAt"`
 	CreatedAt    int64  `json:"createdAt"`
+
+	ActionsEnabled bool     `json:"actionsEnabled"`
+	LogStorage     bool     `json:"logStorage"`
+	AgentFeatures  []string `json:"agentFeatures"`
 }
 
-const systemCols = `id, name, tags, is_local, hostname, os, kernel, arch, cpu_model, cores, ram_bytes, ip, agent_version, has_docker, boot_time, status, last_seen_at, created_at`
+// HasFeature reports whether the system's agent advertised a feature.
+func (x System) HasFeature(f string) bool {
+	for _, v := range x.AgentFeatures {
+		if v == f {
+			return true
+		}
+	}
+	return false
+}
+
+const systemCols = `id, name, tags, is_local, hostname, os, kernel, arch, cpu_model, cores, ram_bytes, ip, agent_version, has_docker, boot_time, status, last_seen_at, created_at, actions_enabled, log_storage, agent_features`
 
 func scanSystem(row interface{ Scan(...any) error }) (System, error) {
 	var x System
+	var features string
 	err := row.Scan(&x.ID, &x.Name, &x.Tags, &x.IsLocal, &x.Hostname, &x.OS, &x.Kernel, &x.Arch, &x.CPUModel, &x.Cores,
-		&x.RAMBytes, &x.IP, &x.AgentVersion, &x.HasDocker, &x.BootTime, &x.Status, &x.LastSeenAt, &x.CreatedAt)
+		&x.RAMBytes, &x.IP, &x.AgentVersion, &x.HasDocker, &x.BootTime, &x.Status, &x.LastSeenAt, &x.CreatedAt,
+		&x.ActionsEnabled, &x.LogStorage, &features)
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, ErrNotFound
 	}
+	x.AgentFeatures = splitList(features)
 	return x, err
 }
 
@@ -89,8 +107,9 @@ func (s *Store) EnsureLocalSystem(ctx context.Context, id, name string) error {
 // system online.
 func (s *Store) UpdateSystemInfo(ctx context.Context, id string, h protocol.Hello) error {
 	_, err := s.W.ExecContext(ctx, `UPDATE systems SET hostname = ?, os = ?, kernel = ?, arch = ?, cpu_model = ?, cores = ?, ram_bytes = ?, ip = ?,
-		agent_version = ?, has_docker = ?, boot_time = ?, status = 'online', last_seen_at = ? WHERE id = ?`,
-		h.Hostname, h.OS, h.Kernel, h.Arch, h.CPUModel, h.Cores, int64(h.RAMBytes), h.IP, h.AgentVersion, h.HasDocker, h.BootTime, now(), id)
+		agent_version = ?, has_docker = ?, boot_time = ?, agent_features = ?, status = 'online', last_seen_at = ? WHERE id = ?`,
+		h.Hostname, h.OS, h.Kernel, h.Arch, h.CPUModel, h.Cores, int64(h.RAMBytes), h.IP, h.AgentVersion, h.HasDocker, h.BootTime,
+		strings.Join(h.Features, ","), now(), id)
 	return err
 }
 
@@ -98,6 +117,37 @@ func (s *Store) UpdateSystemInfo(ctx context.Context, id string, h protocol.Hell
 func (s *Store) SetSystemStatus(ctx context.Context, id, status string) error {
 	_, err := s.W.ExecContext(ctx, `UPDATE systems SET status = ?, last_seen_at = ? WHERE id = ?`, status, now(), id)
 	return err
+}
+
+// SystemSettings are the per-server switches.
+type SystemSettings struct {
+	ActionsEnabled *bool
+	LogStorage     *bool
+}
+
+// UpdateSystemSettings changes the switches that are set.
+func (s *Store) UpdateSystemSettings(ctx context.Context, id string, in SystemSettings) error {
+	if in.ActionsEnabled != nil {
+		if _, err := s.W.ExecContext(ctx, `UPDATE systems SET actions_enabled = ? WHERE id = ?`, *in.ActionsEnabled, id); err != nil {
+			return err
+		}
+	}
+	if in.LogStorage != nil {
+		if _, err := s.W.ExecContext(ctx, `UPDATE systems SET log_storage = ? WHERE id = ?`, *in.LogStorage, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func splitList(s string) []string {
+	out := []string{}
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // RenameSystem changes a system's name and tags.

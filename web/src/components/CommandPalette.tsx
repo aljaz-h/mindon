@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Command } from "cmdk";
-import { Box, LayoutGrid, LogOut, Plus, Server, Settings } from "lucide-react";
+import { Box, LayoutGrid, LogOut, Plus, ScrollText, Server, Settings } from "lucide-react";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { useContainers, useOverview } from "../lib/queries";
@@ -15,7 +15,7 @@ const itemClass =
   "flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-[15px] text-muted data-[selected=true]:bg-[#1f1f24] data-[selected=true]:text-text";
 const groupClass = "[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-[#71717a]";
 
-/** ⌘K palette plus the "g o" / "g s" / "g c" go-to shortcuts. */
+/** ⌘K palette plus the "g o" / "g s" / "g c" / "g l" go-to shortcuts. */
 export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
@@ -62,9 +62,9 @@ function Palette({ onClose }: { onClose: () => void }) {
   const containers = useContainers();
   const addServer = useAddServer();
   const me = useMe();
-  const go = (to: string, params?: Record<string, string>) => {
+  const go = (to: string, params?: Record<string, string>, search?: Record<string, string>) => {
     onClose();
-    navigate({ to, params });
+    navigate({ to, params, search });
   };
 
   return (
@@ -91,6 +91,9 @@ function Palette({ onClose }: { onClose: () => void }) {
           <Command.Item className={itemClass} onSelect={() => go("/containers")}>
             <Box size={16} /> Containers
           </Command.Item>
+          <Command.Item className={itemClass} onSelect={() => go("/logs")}>
+            <ScrollText size={16} /> Logs
+          </Command.Item>
           <Command.Item className={itemClass} onSelect={() => go("/settings")}>
             <Settings size={16} /> Settings
           </Command.Item>
@@ -112,10 +115,10 @@ function Palette({ onClose }: { onClose: () => void }) {
                 key={`${c.systemId}/${c.id}`}
                 value={`container ${c.name} ${c.systemName} ${c.image}`}
                 className={itemClass}
-                onSelect={() => go("/servers/$id", { id: c.systemId })}
+                onSelect={() => (c.id ? go("/logs", undefined, { c: String(c.id) }) : go("/servers/$id", { id: c.systemId }))}
               >
-                <Box size={16} /> <span className="font-mono">{c.name}</span>
-                <span className="ml-auto text-xs">on {c.systemName}</span>
+                <ScrollText size={16} /> <span className="font-mono">{c.name}</span>
+                <span className="ml-auto text-xs">logs · on {c.systemName}</span>
               </Command.Item>
             ))}
           </Command.Group>

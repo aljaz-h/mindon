@@ -100,6 +100,8 @@ type systemDetail struct {
 	ContainerList  []ingest.LiveContainer `json:"containerList"`
 	Events         []store.Event          `json:"events"`
 	AgentConnected bool                   `json:"agentConnected"`
+	// LogOverrides maps container names to their log storage override.
+	LogOverrides map[string]string `json:"logOverrides"`
 }
 
 func (s *Server) getSystem(w http.ResponseWriter, r *http.Request) {
@@ -125,6 +127,15 @@ func (s *Server) getSystem(w http.ResponseWriter, r *http.Request) {
 	if d.Events, err = s.Store.RecentEvents(r.Context(), id, 20); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load events")
 		return
+	}
+	overrides, err := s.Store.LogStorageOverrides(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load settings")
+		return
+	}
+	d.LogOverrides = overrides[id]
+	if d.LogOverrides == nil {
+		d.LogOverrides = map[string]string{}
 	}
 	writeJSON(w, http.StatusOK, d)
 }

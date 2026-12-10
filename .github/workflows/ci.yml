@@ -18,6 +18,8 @@ jobs:
           go-version-file: go.mod
       - name: Lint
         run: make lint
+      - name: Pull the image the Docker integration tests use
+        run: docker pull alpine:3.20
       - name: Test (includes Docker integration against the runner's socket)
         run: make test-go
 
@@ -59,6 +61,8 @@ jobs:
           name: web-dist
           path: web/dist
       - run: cd web && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+      # Log tests tail throwaway alpine containers (skipped without Docker).
+      - run: docker pull alpine:3.20
       - run: ./scripts/e2e.sh
 
   docker:

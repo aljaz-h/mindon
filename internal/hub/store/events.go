@@ -15,6 +15,8 @@ type Event struct {
 	Kind        string `json:"kind"`
 	Severity    string `json:"severity"`
 	Text        string `json:"text"`
+	// Ref is optional JSON with details (e.g. the log line behind an alert).
+	Ref string `json:"ref,omitempty"`
 }
 
 // AddEvent stores an event and returns it with its id.
@@ -25,8 +27,12 @@ func (s *Store) AddEvent(ctx context.Context, e Event) (Event, error) {
 	if e.Severity == "" {
 		e.Severity = "info"
 	}
-	res, err := s.W.ExecContext(ctx, `INSERT INTO events (ts, system_id, container_id, source, kind, severity, text) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		e.TS, nullStr(e.SystemID), nullInt(e.ContainerID), e.Source, e.Kind, e.Severity, e.Text)
+	ref := e.Ref
+	if ref == "" {
+		ref = "{}"
+	}
+	res, err := s.W.ExecContext(ctx, `INSERT INTO events (ts, system_id, container_id, source, kind, severity, text, ref_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.TS, nullStr(e.SystemID), nullInt(e.ContainerID), e.Source, e.Kind, e.Severity, e.Text, ref)
 	if err != nil {
 		return e, err
 	}
@@ -36,11 +42,31 @@ func (s *Store) AddEvent(ctx context.Context, e Event) (Event, error) {
 
 // RecentEvents returns the newest events, optionally for one system.
 func (s *Store) RecentEvents(ctx context.Context, systemID string, limit int) ([]Event, error) {
-	q := `SELECT id, ts, coalesce(system_id, ''), coalesce(container_id, 0), source, kind, severity, text FROM events`
+	return s.Events(ctx, EventFilter{SystemID: systemID}, limit)
+}
+
+// EventFilter narrows Events; empty fields match everything.
+type EventFilter struct {
+	SystemID    string
+	ContainerID int64
+	Kind        string
+}
+
+// Events returns the newest events matching f.
+func (s *Store) Events(ctx context.Context, f EventFilter, limit int) ([]Event, error) {
+	q := `SELECT id, ts, coalesce(system_id, ''), coalesce(container_id, 0), source, kind, severity, text, ref_json FROM events WHERE 1=1`
 	var args []any
-	if systemID != "" {
-		q += ` WHERE system_id = ?`
-		args = append(args, systemID)
+	if f.SystemID != "" {
+		q += ` AND system_id = ?`
+		args = append(args, f.SystemID)
+	}
+	if f.ContainerID != 0 {
+		q += ` AND container_id = ?`
+		args = append(args, f.ContainerID)
+	}
+	if f.Kind != "" {
+		q += ` AND kind = ?`
+		args = append(args, f.Kind)
 	}
 	q += ` ORDER BY ts DESC, id DESC LIMIT ?`
 	args = append(args, limit)
@@ -52,8 +78,11 @@ func (s *Store) RecentEvents(ctx context.Context, systemID string, limit int) ([
 	out := []Event{}
 	for rows.Next() {
 		var e Event
-		if err := rows.Scan(&e.ID, &e.TS, &e.SystemID, &e.ContainerID, &e.Source, &e.Kind, &e.Severity, &e.Text); err != nil {
+		if err := rows.Scan(&e.ID, &e.TS, &e.SystemID, &e.ContainerID, &e.Source, &e.Kind, &e.Severity, &e.Text, &e.Ref); err != nil {
 			return nil, err
+		}
+		if e.Ref == "{}" {
+			e.Ref = ""
 		}
 		out = append(out, e)
 	}

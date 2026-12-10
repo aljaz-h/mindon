@@ -5,6 +5,7 @@ package live
 import (
 	"encoding/json"
 	"sync"
+	"time"
 )
 
 // Message is what a browser receives.
@@ -45,6 +46,38 @@ func (b *Broker) Unsubscribe(s *Sub) {
 	b.mu.Lock()
 	delete(b.subs, s)
 	b.mu.Unlock()
+}
+
+// Send queues a message for this subscriber only. It reports false when the
+// queue is full and the message was dropped.
+func (s *Sub) Send(typ string, payload any) bool {
+	data, err := json.Marshal(Message{Type: typ, Payload: payload})
+	if err != nil {
+		return false
+	}
+	select {
+	case s.C <- data:
+		return true
+	default:
+		return false
+	}
+}
+
+// SendWait is Send for messages that must arrive (e.g. end markers): it
+// waits up to d for room in the queue.
+func (s *Sub) SendWait(typ string, payload any, d time.Duration) bool {
+	data, err := json.Marshal(Message{Type: typ, Payload: payload})
+	if err != nil {
+		return false
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case s.C <- data:
+		return true
+	case <-t.C:
+		return false
+	}
 }
 
 // Join adds a topic to the subscriber.

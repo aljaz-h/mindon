@@ -17,6 +17,7 @@ import (
 
 	"github.com/aljaz-h/mindon/internal/hub/auth"
 	"github.com/aljaz-h/mindon/internal/hub/ingest"
+	"github.com/aljaz-h/mindon/internal/hub/relay"
 	"github.com/aljaz-h/mindon/internal/hub/store"
 	"github.com/aljaz-h/mindon/internal/protocol"
 	"github.com/aljaz-h/mindon/internal/version"
@@ -39,6 +40,7 @@ const (
 type Gateway struct {
 	st     *store.Store
 	ingest *ingest.Service
+	relay  *relay.Relay
 	log    *slog.Logger
 
 	mu    sync.Mutex
@@ -50,9 +52,20 @@ type agentConn struct {
 	cancel context.CancelFunc
 }
 
+// Send implements relay.Link.
+func (c *agentConn) Send(ctx context.Context, env protocol.Envelope) error {
+	data, err := json.Marshal(env)
+	if err != nil {
+		return err
+	}
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return c.conn.Write(wctx, websocket.MessageText, data)
+}
+
 // New creates a gateway.
-func New(st *store.Store, in *ingest.Service, log *slog.Logger) *Gateway {
-	return &Gateway{st: st, ingest: in, log: log, conns: map[string]*agentConn{}}
+func New(st *store.Store, in *ingest.Service, rl *relay.Relay, log *slog.Logger) *Gateway {
+	return &Gateway{st: st, ingest: in, relay: rl, log: log, conns: map[string]*agentConn{}}
 }
 
 // Connected reports whether a system's agent is connected right now.
@@ -129,11 +142,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	g.register(systemID, &agentConn{conn: conn, cancel: cancel})
+	ac := &agentConn{conn: conn, cancel: cancel}
+	g.register(systemID, ac)
 	defer g.unregister(systemID, conn)
 	if err := g.ingest.Hello(ctx, systemID, hello); err != nil {
 		g.log.Warn("agent hello", "system", systemID, "err", err)
 	}
+	g.relay.Attach(systemID, ac)
+	defer g.relay.Detach(systemID, ac)
 	g.log.Info("agent connected", "system", systemID, "host", hello.Hostname, "version", hello.AgentVersion)
 
 	go g.pinger(ctx, conn)
@@ -164,6 +180,9 @@ func (g *Gateway) readLoop(ctx context.Context, conn *websocket.Conn, systemID s
 		var env protocol.Envelope
 		if err := json.Unmarshal(data, &env); err != nil {
 			g.log.Warn("bad agent message", "system", systemID, "err", err)
+			continue
+		}
+		if g.relay.Handle(systemID, env) {
 			continue
 		}
 		if err := g.ingest.Handle(ctx, systemID, env); err != nil {

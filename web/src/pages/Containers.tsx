@@ -87,7 +87,15 @@ export function ContainersPage() {
                   <tbody>
                     {g.rows.map((c) => (
                       <tr key={c.id || c.name} className="border-t border-divider hover:bg-card-hover">
-                        <td className="px-5 py-3 font-mono text-[15px] font-semibold">{c.name}</td>
+                        <td className="px-5 py-3 font-mono text-[15px] font-semibold">
+                          {c.id ? (
+                            <Link to="/logs" search={{ c: String(c.id) }} className="hover:underline" title={`Logs of ${c.name}`}>
+                              {c.name}
+                            </Link>
+                          ) : (
+                            c.name
+                          )}
+                        </td>
                         <td className="max-w-[300px] truncate px-5 py-3 font-mono text-[14px] text-muted" title={c.image}>
                           {c.image}
                         </td>

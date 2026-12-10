@@ -3,9 +3,10 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { clsx } from "clsx";
-import { Box, MoreHorizontal } from "lucide-react";
+import { Box, MoreHorizontal, ScrollText } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
-import { canManage, useMe } from "../components/auth";
+import { canEdit, canManage, useMe } from "../components/auth";
+import { Switch } from "../components/Modal";
 import { ChartCard } from "../components/ChartCard";
 import { PageHeader } from "../components/PageHeader";
 import { Button, Card, CardHeader, Chip, EmptyState, ErrorBox, Pill, Skeleton } from "../components/ui";
@@ -13,7 +14,7 @@ import { api } from "../lib/api";
 import { bytes, level, longDuration, pct, percentOf, rate, shortDuration, shortKernel, shortOS, timeAgo } from "../lib/format";
 import { useNow, useStored } from "../lib/hooks";
 import { isCrashLooping } from "../lib/live";
-import { keys, useHostSeries, useSystem } from "../lib/queries";
+import { keys, useHostSeries, useLogSettings, useSystem } from "../lib/queries";
 import type { HostSeries, LiveContainer, RangeName, SystemDetail } from "../lib/types";
 import { EventFeed } from "./Overview";
 
@@ -192,7 +193,16 @@ function copy(text: string) {
   navigator.clipboard?.writeText(text).catch(() => {});
 }
 
+const menuItem = "cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]";
+
 function ContainersCard({ d, now }: { d: SystemDetail; now: number }) {
+  const me = useMe();
+  const qc = useQueryClient();
+  const setStorage = async (id: number, mode: string) => {
+    await api(`/api/containers/${id}`, { method: "PATCH", body: { logStorage: mode } }).catch(() => {});
+    qc.invalidateQueries({ queryKey: keys.system(d.id) });
+    qc.invalidateQueries({ queryKey: keys.container(id) });
+  };
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "mem", desc: true });
   const list = useMemo(() => {
     const val = (c: LiveContainer): number | string =>
@@ -251,7 +261,15 @@ function ContainersCard({ d, now }: { d: SystemDetail; now: number }) {
             <tbody>
               {list.map((c) => (
                 <tr key={c.id || c.name} className="border-t border-divider hover:bg-card-hover">
-                  <td className="px-5 py-4 font-mono text-[15px] font-semibold">{c.name}</td>
+                  <td className="px-5 py-4 font-mono text-[15px] font-semibold">
+                    {c.id ? (
+                      <Link to="/logs" search={{ c: String(c.id) }} className="hover:underline" title={`Logs of ${c.name}`}>
+                        {c.name}
+                      </Link>
+                    ) : (
+                      c.name
+                    )}
+                  </td>
                   <td className="max-w-[320px] truncate px-5 py-4 font-mono text-[14px] text-muted" title={c.image}>
                     {c.image}
                   </td>
@@ -264,30 +282,105 @@ function ContainersCard({ d, now }: { d: SystemDetail; now: number }) {
                   </td>
                   <td className="tabular px-5 py-4 text-muted">{c.state === "running" ? rate(c.netRx + c.netTx) : "—"}</td>
                   <td className="px-5 py-3">
-                    <Menu.Root>
-                      <Menu.Trigger asChild>
-                        <Button size="sm" aria-label={`More actions for ${c.name}`}>
-                          <MoreHorizontal size={16} />
-                        </Button>
-                      </Menu.Trigger>
-                      <Menu.Portal>
-                        <Menu.Content align="end" sideOffset={6} className="z-50 min-w-48 rounded-lg border border-border bg-card p-1 shadow-xl">
-                          <Menu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]" onSelect={() => copy(c.dockerId)}>
-                            Copy container ID
-                          </Menu.Item>
-                          <Menu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]" onSelect={() => copy(c.image)}>
-                            Copy image name
-                          </Menu.Item>
-                          <div className="px-3 py-2 text-xs text-muted">Logs, restart and shell arrive with the log viewer.</div>
-                        </Menu.Content>
-                      </Menu.Portal>
-                    </Menu.Root>
+                    <div className="flex items-center gap-2">
+                      {c.id > 0 && (
+                        <Link to="/logs" search={{ c: String(c.id) }} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-[#18181b] px-3 text-sm hover:bg-[#202024]">
+                          <ScrollText size={15} /> Logs
+                        </Link>
+                      )}
+                      <Menu.Root>
+                        <Menu.Trigger asChild>
+                          <Button size="sm" aria-label={`More actions for ${c.name}`}>
+                            <MoreHorizontal size={16} />
+                          </Button>
+                        </Menu.Trigger>
+                        <Menu.Portal>
+                          <Menu.Content align="end" sideOffset={6} className="z-50 min-w-56 rounded-lg border border-border bg-card p-1 shadow-xl">
+                            <Menu.Item className={menuItem} onSelect={() => copy(c.dockerId)}>
+                              Copy container ID
+                            </Menu.Item>
+                            <Menu.Item className={menuItem} onSelect={() => copy(c.image)}>
+                              Copy image name
+                            </Menu.Item>
+                            {canEdit(me.data) && c.id > 0 && (
+                              <>
+                                <Menu.Separator className="my-1 h-px bg-border" />
+                                <Menu.Label className="px-3 py-1 text-xs text-muted">Store logs</Menu.Label>
+                                <Menu.RadioGroup value={d.logOverrides[c.name] ?? "inherit"} onValueChange={(v) => setStorage(c.id, v)}>
+                                  {[
+                                    ["inherit", `Like the server (${d.logStorage ? "on" : "off"})`],
+                                    ["on", "Always"],
+                                    ["off", "Never"],
+                                  ].map(([v, label]) => (
+                                    <Menu.RadioItem key={v} value={v} className={`${menuItem} flex items-center gap-2`}>
+                                      <span className="w-3">
+                                        <Menu.ItemIndicator>✓</Menu.ItemIndicator>
+                                      </span>
+                                      {label}
+                                    </Menu.RadioItem>
+                                  ))}
+                                </Menu.RadioGroup>
+                              </>
+                            )}
+                          </Menu.Content>
+                        </Menu.Portal>
+                      </Menu.Root>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      )}
+    </Card>
+  );
+}
+
+function SettingsCard({ d }: { d: SystemDetail }) {
+  const me = useMe();
+  const qc = useQueryClient();
+  const logSettings = useLogSettings();
+  const [error, setError] = useState("");
+  const admin = canManage(me.data);
+  const features = d.agentFeatures ?? [];
+  const agentRefuses = d.agentVersion !== "" && !features.includes("actions");
+  async function save(body: { actionsEnabled?: boolean; logStorage?: boolean }) {
+    setError("");
+    try {
+      await api(`/api/systems/${d.id}/settings`, { method: "PUT", body });
+      qc.invalidateQueries({ queryKey: keys.system(d.id) });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save");
+    }
+  }
+  return (
+    <Card className="mt-8">
+      <CardHeader title="Settings" right={!admin && "Only admins can change these"} />
+      <div className="grid gap-6 px-6 pb-6 md:grid-cols-2">
+        <Switch
+          checked={d.actionsEnabled}
+          disabled={!admin}
+          onChange={(v) => save({ actionsEnabled: v })}
+          label="Container actions and shell"
+          hint={
+            agentRefuses
+              ? "The agent on this server refuses actions (it runs with DISABLE_ACTIONS, or needs an update)."
+              : "Lets admins start, stop, restart, update and remove containers and open a shell. Every action is written to the audit log."
+          }
+        />
+        <Switch
+          checked={d.logStorage}
+          disabled={!admin}
+          onChange={(v) => save({ logStorage: v })}
+          label="Store logs"
+          hint={`Keeps every container's logs for ${logSettings.data?.retentionDays ?? 7} days so they can be searched and downloaded later. Single containers can opt in or out from their menu below.`}
+        />
+      </div>
+      {error && (
+        <p role="alert" className="px-6 pb-4 text-sm text-bad">
+          {error}
+        </p>
       )}
     </Card>
   );
@@ -467,6 +560,7 @@ export function ServerDetailPage() {
             <CardHeader title="Recent events" />
             <EventFeed events={d.events} now={now} />
           </Card>
+          {d.hasDocker && <SettingsCard d={d} />}
         </>
       )}
       {renaming && <RenameDialog d={d} open onOpenChange={setRenaming} />}

@@ -23,13 +23,15 @@ import (
 
 // Client connects a remote agent to the hub.
 type Client struct {
-	HubURL    string // https://mindon.example.com
-	Token     string // single-use enrollment token, only needed the first time
-	KeyFile   string // where the permanent agent key is stored
-	Insecure  bool   // allow plain ws:// (http) hubs
-	Interval  time.Duration
-	Collector *Collector
-	Log       *slog.Logger
+	HubURL   string // https://mindon.example.com
+	Token    string // single-use enrollment token, only needed the first time
+	KeyFile  string // where the permanent agent key is stored
+	Insecure bool   // allow plain ws:// (http) hubs
+	// DisableActions refuses container actions and shells from the hub.
+	DisableActions bool
+	Interval       time.Duration
+	Collector      *Collector
+	Log            *slog.Logger
 
 	buf *buffer
 }
@@ -135,7 +137,10 @@ func (c *Client) session(ctx context.Context, wsURL string) error {
 	conn.SetReadLimit(4 << 20)
 
 	info := c.Collector.SystemInfo(ctx)
-	if err := writeEnv(ctx, conn, protocol.TypeHello, protocol.Hello{AgentVersion: version.Version, ProtocolMajor: version.ProtocolMajor, SystemInfo: info}); err != nil {
+	ctrl := c.Collector.Controller(!c.DisableActions)
+	defer ctrl.StopAll()
+	hello := protocol.Hello{AgentVersion: version.Version, ProtocolMajor: version.ProtocolMajor, Features: ctrl.Features(), SystemInfo: info}
+	if err := writeEnv(ctx, conn, protocol.TypeHello, hello); err != nil {
 		return err
 	}
 	welcome, err := readWelcome(ctx, conn)
@@ -153,7 +158,12 @@ func (c *Client) session(ctx context.Context, wsURL string) error {
 	sctx, stop := context.WithCancel(ctx)
 	defer stop()
 	readErr := make(chan error, 1)
-	go func() { readErr <- readLoop(sctx, conn) }()
+	reply := func(env protocol.Envelope) {
+		if err := writeRaw(sctx, conn, env); err != nil && sctx.Err() == nil {
+			c.Log.Debug("reply to hub failed", "type", env.Type, "err", err)
+		}
+	}
+	go func() { readErr <- readLoop(sctx, conn, func(env protocol.Envelope) { ctrl.Handle(sctx, env, reply) }) }()
 	go func() {
 		t := time.NewTicker(pingEvery)
 		defer t.Stop()
@@ -194,20 +204,24 @@ func (c *Client) session(ctx context.Context, wsURL string) error {
 	}
 }
 
-// readLoop handles messages from the hub. Phase 1 only needs to notice
-// refusals and keep control frames (pings) flowing.
-func readLoop(ctx context.Context, conn *websocket.Conn) error {
+// readLoop handles messages from the hub: refusals end the session,
+// everything else goes to the controller.
+func readLoop(ctx context.Context, conn *websocket.Conn, handle func(protocol.Envelope)) error {
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
 			return err
 		}
 		var env protocol.Envelope
-		if json.Unmarshal(data, &env) == nil && env.Type == protocol.TypeRefused {
+		if json.Unmarshal(data, &env) != nil {
+			continue
+		}
+		if env.Type == protocol.TypeRefused {
 			var r protocol.Refused
 			_ = env.Decode(&r)
 			return fmt.Errorf("%w: %s", ErrRefused, r.Reason)
 		}
+		handle(env)
 	}
 }
 

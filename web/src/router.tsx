@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createRootRoute, createRoute, createRouter, Outlet } from "@tanstack/react-router";
-import { Activity, Globe, Terminal, TriangleAlert } from "lucide-react";
+import { createRootRoute, createRoute, createRouter, Outlet, useRouterState } from "@tanstack/react-router";
+import { clsx } from "clsx";
+import { Activity, Globe, TriangleAlert } from "lucide-react";
 import { useEffect } from "react";
 import { AddServerProvider } from "./components/AddServer";
 import { useMe, useSetupStatus } from "./components/auth";
@@ -11,6 +12,7 @@ import { ErrorBox } from "./components/ui";
 import { live } from "./lib/live";
 import { LoginPage, SetupPage } from "./pages/Auth";
 import { ContainersPage } from "./pages/Containers";
+import { LogsPage } from "./pages/Logs";
 import { OverviewPage } from "./pages/Overview";
 import { ServerDetailPage } from "./pages/ServerDetail";
 import { ServersPage } from "./pages/Servers";
@@ -27,6 +29,9 @@ function Splash() {
 
 function Shell() {
   const qc = useQueryClient();
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  // The log viewer uses the whole window, like a terminal.
+  const fullBleed = path === "/logs";
   useEffect(() => {
     live.start(qc);
     return () => live.stop();
@@ -35,11 +40,15 @@ function Shell() {
     <CommandPaletteProvider>
       <AddServerProvider>
         <div className="flex min-h-full">
-          <Sidebar />
-          <main className="min-w-0 flex-1 px-6 py-8 lg:px-12 lg:py-10">
-            <div className="mx-auto max-w-[1640px]">
+          <Sidebar compact={fullBleed} />
+          <main className={clsx("min-w-0 flex-1", !fullBleed && "px-6 py-8 lg:px-12 lg:py-10")}>
+            {fullBleed ? (
               <Outlet />
-            </div>
+            ) : (
+              <div className="mx-auto max-w-[1640px]">
+                <Outlet />
+              </div>
+            )}
           </main>
         </div>
       </AddServerProvider>
@@ -74,11 +83,8 @@ const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/set
 const logsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/logs",
-  component: () => (
-    <SoonPage title="Logs" icon={<Terminal size={28} />}>
-      Live tail and search across every container, with optional log storage and retention.
-    </SoonPage>
-  ),
+  validateSearch: (s: Record<string, unknown>): { c?: string } => (typeof s.c === "string" || typeof s.c === "number" ? { c: String(s.c) } : {}),
+  component: LogsPage,
 });
 const monitorsRoute = createRoute({
   getParentRoute: () => rootRoute,

@@ -18,6 +18,8 @@ import (
 
 	"github.com/aljaz-h/mindon/internal/hub/auth"
 	"github.com/aljaz-h/mindon/internal/hub/ingest"
+	"github.com/aljaz-h/mindon/internal/hub/logstore"
+	"github.com/aljaz-h/mindon/internal/hub/relay"
 	"github.com/aljaz-h/mindon/internal/hub/store"
 	"github.com/aljaz-h/mindon/internal/protocol"
 	"github.com/aljaz-h/mindon/internal/version"
@@ -104,18 +106,20 @@ func profiles() []*profile {
 
 // Demo runs fake agents.
 type Demo struct {
-	st  *store.Store
-	in  *ingest.Service
-	log *slog.Logger
+	st    *store.Store
+	in    *ingest.Service
+	relay *relay.Relay
+	ls    *logstore.Store
+	log   *slog.Logger
 
 	mu      sync.Mutex
 	ctx     context.Context
 	running map[string]bool
 }
 
-// New creates the demo seeder.
-func New(st *store.Store, in *ingest.Service, log *slog.Logger) *Demo {
-	return &Demo{st: st, in: in, log: log, running: map[string]bool{}}
+// New creates the demo seeder. rl and ls may be nil (no fake logs).
+func New(st *store.Store, in *ingest.Service, rl *relay.Relay, ls *logstore.Store, log *slog.Logger) *Demo {
+	return &Demo{st: st, in: in, relay: rl, ls: ls, log: log, running: map[string]bool{}}
 }
 
 // Start seeds the database on first run and starts a fake agent per demo
@@ -160,6 +164,22 @@ func (d *Demo) seed(ctx context.Context, ps []*profile) error {
 		if err := d.backfill(ctx, p, now); err != nil {
 			return err
 		}
+		if _, err := d.st.SaveContainerMetrics(ctx, p.id, now.UnixMilli(), p.containerSample(now)); err != nil {
+			return err
+		}
+		if p.name == "nas-01" {
+			on := true
+			if err := d.st.UpdateSystemSettings(ctx, p.id, store.SystemSettings{ActionsEnabled: &on, LogStorage: &on}); err != nil {
+				return err
+			}
+			if err := d.backfillLogs(ctx, d.ls, p, now); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := d.st.SaveLogAlert(ctx, store.LogAlert{Name: "API out of memory", SystemID: "demo-nas-01", ContainerName: "api", Pattern: "OOM|killed",
+		Threshold: 3, WindowSec: 300, CooldownSec: 1800, Enabled: true}); err != nil {
+		return err
 	}
 	upto := strconv.FormatInt(now.Truncate(time.Minute).UnixMilli(), 10)
 	_ = d.st.SetKV(ctx, "rollup_1m", upto)
@@ -186,10 +206,11 @@ func (d *Demo) seed(ctx context.Context, ps []*profile) error {
 }
 
 func (p *profile) hello() protocol.Hello {
-	return protocol.Hello{AgentVersion: version.Version, ProtocolMajor: version.ProtocolMajor, SystemInfo: protocol.SystemInfo{
-		Hostname: p.name, OS: p.os, Kernel: p.kern, Arch: "amd64", CPUModel: p.cpuModel, Cores: p.cores,
-		RAMBytes: uint64(p.ramGB * gb), IP: p.ip, BootTime: time.Now().Add(-time.Duration(p.upDays*24) * time.Hour).Unix(), HasDocker: true,
-	}}
+	return protocol.Hello{AgentVersion: version.Version, ProtocolMajor: version.ProtocolMajor,
+		Features: []string{protocol.FeatureLogs, protocol.FeatureActions, protocol.FeatureExec}, SystemInfo: protocol.SystemInfo{
+			Hostname: p.name, OS: p.os, Kernel: p.kern, Arch: "amd64", CPUModel: p.cpuModel, Cores: p.cores,
+			RAMBytes: uint64(p.ramGB * gb), IP: p.ip, BootTime: time.Now().Add(-time.Duration(p.upDays*24) * time.Hour).Unix(), HasDocker: true,
+		}}
 }
 
 // noise returns a deterministic value in [-1, 1] for a seed and time slot,
@@ -355,6 +376,7 @@ func (d *Demo) startAgent(p *profile) {
 	}
 	go func() {
 		_ = d.in.Hello(ctx, p.id, p.hello())
+		d.attach(ctx, p)
 		tick := time.NewTicker(10 * time.Second)
 		defer tick.Stop()
 		for {

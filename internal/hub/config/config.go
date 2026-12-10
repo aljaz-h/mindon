@@ -24,25 +24,29 @@ type Config struct {
 	PublicURL    string // used in install snippets; derived from the request when empty
 	DockerSocket string
 	LocalAgent   bool
-	LocalName    string
-	Demo         bool
-	LogLevel     string
-	Retention    store.Retention
-	Secret       []byte
+	// DisableActions refuses container actions and shells on the hub's own
+	// machine, whatever the per-server setting says.
+	DisableActions bool
+	LocalName      string
+	Demo           bool
+	LogLevel       string
+	Retention      store.Retention
+	Secret         []byte
 }
 
 // Load parses flags (args without the program name) and MINDON_* variables.
 // Flags win over environment variables.
 func Load(args []string) (Config, error) {
 	c := Config{
-		Addr:         env("MINDON_ADDR", ":8090"),
-		DataDir:      env("MINDON_DATA", "./data"),
-		PublicURL:    strings.TrimRight(env("MINDON_PUBLIC_URL", ""), "/"),
-		DockerSocket: env("MINDON_DOCKER_SOCKET", "/var/run/docker.sock"),
-		LocalName:    env("MINDON_LOCAL_NAME", ""),
-		LogLevel:     env("MINDON_LOG_LEVEL", "info"),
-		Demo:         envBool("MINDON_DEMO", false),
-		Retention:    store.DefaultRetention,
+		Addr:           env("MINDON_ADDR", ":8090"),
+		DataDir:        env("MINDON_DATA", "./data"),
+		PublicURL:      strings.TrimRight(env("MINDON_PUBLIC_URL", ""), "/"),
+		DockerSocket:   env("MINDON_DOCKER_SOCKET", "/var/run/docker.sock"),
+		LocalName:      env("MINDON_LOCAL_NAME", ""),
+		LogLevel:       env("MINDON_LOG_LEVEL", "info"),
+		Demo:           envBool("MINDON_DEMO", false),
+		DisableActions: envBool("MINDON_DISABLE_ACTIONS", false),
+		Retention:      store.DefaultRetention,
 	}
 	localAgent := os.Getenv("MINDON_LOCAL_AGENT")
 	fs := flag.NewFlagSet("mindon", flag.ContinueOnError)
@@ -71,6 +75,9 @@ func Load(args []string) (Config, error) {
 	c.Secret, err = loadSecret(c.DataDir)
 	return c, err
 }
+
+// LogsDir holds the stored container logs, one file per day.
+func (c Config) LogsDir() string { return filepath.Join(c.DataDir, "logs") }
 
 // DBPath is the main database file.
 func (c Config) DBPath() string { return filepath.Join(c.DataDir, "mindon.db") }

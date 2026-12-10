@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/aljaz-h/mindon/internal/protocol"
@@ -25,6 +26,8 @@ type Container struct {
 	Labels       map[string]string `json:"labels"`
 	Ports        []string          `json:"ports"`
 	LastSeenAt   int64             `json:"lastSeenAt"`
+	// LogStorage is "inherit" (follow the server), "on" or "off".
+	LogStorage string `json:"logStorage"`
 }
 
 // StateRemoved marks containers that no longer exist on their host. Their
@@ -90,8 +93,7 @@ func nonNilSlice(s []string) []string {
 // Containers lists the containers of a system ("" for all systems), without
 // removed ones.
 func (s *Store) Containers(ctx context.Context, systemID string) ([]Container, error) {
-	q := `SELECT id, system_id, docker_id, name, image, state, status, health, restart_count, created, started_at, labels_json, ports_json, last_seen_at
-		FROM containers WHERE state != ?`
+	q := `SELECT ` + containerCols + ` FROM containers WHERE state != ?`
 	args := []any{StateRemoved}
 	if systemID != "" {
 		q += ` AND system_id = ?`
@@ -105,15 +107,65 @@ func (s *Store) Containers(ctx context.Context, systemID string) ([]Container, e
 	defer rows.Close()
 	var out []Container
 	for rows.Next() {
-		var c Container
-		var labels, ports string
-		if err := rows.Scan(&c.ID, &c.SystemID, &c.DockerID, &c.Name, &c.Image, &c.State, &c.Status, &c.Health, &c.RestartCount,
-			&c.Created, &c.StartedAt, &labels, &ports, &c.LastSeenAt); err != nil {
+		c, err := scanContainer(rows)
+		if err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal([]byte(labels), &c.Labels)
-		_ = json.Unmarshal([]byte(ports), &c.Ports)
 		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+const containerCols = `id, system_id, docker_id, name, image, state, status, health, restart_count, created, started_at, labels_json, ports_json, last_seen_at, log_storage`
+
+func scanContainer(row interface{ Scan(...any) error }) (Container, error) {
+	var c Container
+	var labels, ports string
+	err := row.Scan(&c.ID, &c.SystemID, &c.DockerID, &c.Name, &c.Image, &c.State, &c.Status, &c.Health, &c.RestartCount,
+		&c.Created, &c.StartedAt, &labels, &ports, &c.LastSeenAt, &c.LogStorage)
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, ErrNotFound
+	}
+	_ = json.Unmarshal([]byte(labels), &c.Labels)
+	_ = json.Unmarshal([]byte(ports), &c.Ports)
+	return c, err
+}
+
+// Container returns one container by id.
+func (s *Store) Container(ctx context.Context, id int64) (Container, error) {
+	return scanContainer(s.R.QueryRowContext(ctx, `SELECT `+containerCols+` FROM containers WHERE id = ?`, id))
+}
+
+// SetContainerLogStorage sets a container's storage override.
+func (s *Store) SetContainerLogStorage(ctx context.Context, id int64, mode string) error {
+	res, err := s.W.ExecContext(ctx, `UPDATE containers SET log_storage = ? WHERE id = ?`, mode, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// LogStorageOverrides returns container overrides that differ from
+// "inherit", keyed by system id then container name.
+func (s *Store) LogStorageOverrides(ctx context.Context) (map[string]map[string]string, error) {
+	rows, err := s.R.QueryContext(ctx, `SELECT system_id, name, log_storage FROM containers WHERE log_storage != 'inherit'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[string]string{}
+	for rows.Next() {
+		var sys, name, mode string
+		if err := rows.Scan(&sys, &name, &mode); err != nil {
+			return nil, err
+		}
+		if out[sys] == nil {
+			out[sys] = map[string]string{}
+		}
+		out[sys][name] = mode
 	}
 	return out, rows.Err()
 }

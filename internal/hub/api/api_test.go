@@ -23,12 +23,18 @@ import (
 	"github.com/aljaz-h/mindon/internal/hub/gateway"
 	"github.com/aljaz-h/mindon/internal/hub/ingest"
 	"github.com/aljaz-h/mindon/internal/hub/live"
+	"github.com/aljaz-h/mindon/internal/hub/logs"
+	"github.com/aljaz-h/mindon/internal/hub/logstore"
+	"github.com/aljaz-h/mindon/internal/hub/relay"
 	"github.com/aljaz-h/mindon/internal/hub/store"
 )
 
 type testHub struct {
 	*httptest.Server
 	st     *store.Store
+	relay  *relay.Relay
+	logs   *logs.Service
+	in     *ingest.Service
 	client *http.Client
 	csrf   string
 }
@@ -44,11 +50,21 @@ func newTestHub(t *testing.T) *testHub {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	broker := live.NewBroker()
 	in := ingest.New(st, broker, log)
-	srv := &Server{Cfg: config.Config{}, Store: st, Ingest: in, Live: broker, Gateway: gateway.New(st, in, log), Log: log, InstallSh: []byte("#!/bin/sh")}
+	rl := relay.New()
+	ls, err := logstore.Open(filepath.Join(t.TempDir(), "logs"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ls.Close() })
+	lg := logs.New(st, rl, ls, in, log)
+	lctx, stop := context.WithCancel(ctx)
+	t.Cleanup(stop)
+	go lg.Run(lctx)
+	srv := &Server{Cfg: config.Config{}, Store: st, Ingest: in, Live: broker, Gateway: gateway.New(st, in, rl, log), Relay: rl, Logs: lg, Log: log, InstallSh: []byte("#!/bin/sh")}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	jar, _ := cookiejar.New(nil)
-	return &testHub{Server: ts, st: st, client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
+	return &testHub{Server: ts, st: st, relay: rl, logs: lg, in: in, client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
 }
 
 func (h *testHub) do(t *testing.T, method, path string, body any) (int, map[string]any) {

@@ -21,6 +21,8 @@ import (
 	"github.com/aljaz-h/mindon/internal/hub/gateway"
 	"github.com/aljaz-h/mindon/internal/hub/ingest"
 	"github.com/aljaz-h/mindon/internal/hub/live"
+	"github.com/aljaz-h/mindon/internal/hub/logs"
+	"github.com/aljaz-h/mindon/internal/hub/relay"
 	"github.com/aljaz-h/mindon/internal/hub/store"
 )
 
@@ -36,6 +38,8 @@ type Server struct {
 	Ingest     *ingest.Service
 	Live       *live.Broker
 	Gateway    *gateway.Gateway
+	Relay      *relay.Relay
+	Logs       *logs.Service
 	Log        *slog.Logger
 	Web        fs.FS // built web app; may be empty
 	InstallSh  []byte
@@ -74,8 +78,23 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/systems/{id}/metrics", s.systemMetrics)
 			r.Get("/containers", s.listContainers)
 			r.Get("/containers/{id}/metrics", s.containerMetrics)
+			r.Get("/containers/{id}", s.getContainer)
+			r.Get("/logs/search", s.searchLogs)
+			r.Get("/logs/around", s.logsAround)
+			r.Get("/logs/export", s.exportLogs)
+			r.Get("/logs/settings", s.getLogSettings)
+			r.Get("/log-alerts", s.listLogAlerts)
 			r.With(requireRole("admin", "editor")).Patch("/systems/{id}", s.updateSystem)
 			r.With(requireRole("admin")).Delete("/systems/{id}", s.deleteSystem)
+			r.With(requireRole("admin")).Put("/systems/{id}/settings", s.updateSystemSettings)
+			r.With(requireRole("admin", "editor")).Patch("/containers/{id}", s.patchContainer)
+			r.With(requireRole("admin")).Post("/containers/{id}/actions", s.containerAction)
+			r.With(requireRole("admin")).Get("/containers/{id}/shell", s.containerShell)
+			r.With(requireRole("admin")).Put("/logs/settings", s.putLogSettings)
+			r.With(requireRole("admin", "editor")).Post("/log-alerts", s.saveLogAlert)
+			r.With(requireRole("admin", "editor")).Put("/log-alerts/{id}", s.saveLogAlert)
+			r.With(requireRole("admin", "editor")).Delete("/log-alerts/{id}", s.deleteLogAlert)
+			r.With(requireRole("admin")).Get("/audit", s.listAudit)
 			r.With(requireRole("admin")).Post("/enrollments", s.createEnrollment)
 			r.With(requireRole("admin")).Post("/demo/connect/{id}", s.demoConnect)
 		})

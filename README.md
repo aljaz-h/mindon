@@ -13,7 +13,7 @@
 
 > *Mindon* is Quenya for "tower", after the Mindon Eldaliéva, whose lamp could be seen from far away.
 
-**Status:** Phase 1 of 5 is done: the hub, the built-in local agent, remote agents and live metrics. Logs, uptime checks, alert rules and incident timelines are next (see [the roadmap](#roadmap)).
+**Status:** Phases 1 and 2 of 5 are done: the hub, the built-in local agent, remote agents, live metrics, and Docker logs with search, storage, alerts and container actions. Uptime checks, alert rules and incident timelines are next (see [the roadmap](#roadmap)).
 
 ## Quick start (60 seconds)
 
@@ -67,19 +67,25 @@ This builds everything and starts the hub with five fake servers, 43 containers,
 | **Overview** | Servers, containers, a live systems table with CPU / memory / disk meters, network, temperature and uptime, and a feed of recent events (agent connects, container starts, crashes, OOM kills, health changes). |
 | **Server detail** | Host facts, CPU / memory / disk I/O / network / temperature / disk usage charts for 1h, 12h, 24h, 7d and 30d, and a sortable containers table that spots crash loops and containers near their memory limit. |
 | **Containers** | Every container on every server, grouped by host, with fuzzy search. |
+| **Logs** | Live tail of any container (last 300 lines, then follow) at 1,000+ lines/s without stutter; plain or regex search; levels detected from JSON, logfmt, `ERROR`/`WARN`/`[error]` prefixes and stderr; stack traces grouped into one entry; pretty JSON on expand; pause/resume; split view with up to 4 containers; download as `.log`; local timestamps. |
+| **Stored logs** | Optional, per server or per container: kept as one SQLite file per day with full-text search, so a search over a week of 5 million lines answers in well under a second. "Jump to time" shows what was logged around any moment. Retention and a daily size cap are set in Settings. |
+| **Log alerts** | A regex and a count in a window (e.g. `OOM|killed` 3× in 5 minutes on `api`) fires an event on the overview. Notifications arrive in Phase 3. |
+| **Container actions** | Start, stop, restart, pull & recreate, remove (with confirmation) and a shell in the browser (xterm.js). Off by default, turned on per server, admins only, every action in the audit log. |
 | **Agents** | One-command enrollment with single-use tokens that expire in an hour, permanent per-agent keys stored hashed, revoke by removing the server, 10 minutes of buffering while the hub is unreachable, reconnect with backoff and jitter. |
 | **Live everything** | One multiplexed WebSocket per browser tab; nothing reloads. |
-| **⌘K** | Jump to any server, container or page; `g o`, `g s`, `g c` shortcuts. |
+| **⌘K** | Jump to any server, container or page; `g o`, `g s`, `g c`, `g l` shortcuts; `/` searches the log pane. |
 
 <p align="center"><img src="docs/screenshots/server.png" alt="Server detail page with six metric charts and a containers table" width="900"></p>
+
+<p align="center"><img src="docs/screenshots/logs.png" alt="Logs viewer: containers grouped by server on the left, a live tail with level chips and counts, and a restart badge" width="900"></p>
 
 ## How it compares
 
 | | Mindon | Beszel | Dozzle | Uptime Kuma |
 |---|---|---|---|---|
 | Host and container metrics with history | ✅ | ✅ | – | – |
-| Live Docker logs | Phase 2 | – | ✅ | – |
-| Stored, searchable logs | Phase 2 | – | – | – |
+| Live Docker logs | ✅ | – | ✅ | – |
+| Stored, searchable logs | ✅ | – | – | – |
 | Uptime checks and status pages | Phase 3 | – | – | ✅ |
 | Incidents that link checks, containers, logs and metrics | Phase 4 | – | – | – |
 | Agents dial out (no open ports) | ✅ | optional | – | n/a |
@@ -101,8 +107,11 @@ Everything has a default. Set these only if you need them:
 | `MINDON_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker or Podman socket |
 | `MINDON_RETENTION_RAW` / `_1M` / `_1H` | `24h` / `7d` / `365d` | How long 10-second, 1-minute and 1-hour data is kept |
 | `MINDON_SECRET` | generated into `/data/secret.key` | Key for encrypting stored secrets |
+| `MINDON_DISABLE_ACTIONS` | `false` | Make the built-in agent refuse container actions and shells, whatever the settings say |
 
-Agent variables: `HUB_URL`, `TOKEN` (first start only), `KEY_FILE` (default `/var/lib/mindon-agent/key`), `DOCKER_SOCKET`, `INSECURE=true` to allow a hub without HTTPS.
+Agent variables: `HUB_URL`, `TOKEN` (first start only), `KEY_FILE` (default `/var/lib/mindon-agent/key`), `DOCKER_SOCKET`, `INSECURE=true` to allow a hub without HTTPS, `DISABLE_ACTIONS=true` to refuse container actions and shells on that machine.
+
+Log storage (retention, default 7 days, and a daily size cap, default 500 MB) is set in **Settings → Log storage**; stored logs live in `/data/logs/YYYY-MM-DD.db`.
 
 ### HTTPS and reverse proxies
 
@@ -136,11 +145,11 @@ Traefik needs no special settings; WebSockets work out of the box.
 
 **Does it need the internet?** No. Fonts and scripts are bundled, there is no telemetry, and agents only talk to your hub.
 
-**Is the Docker socket safe to mount?** It is mounted read-only, and Phase 1 only reads from it. Container actions (restart, shell) come in Phase 2, will be off by default, admin-only and audit-logged.
+**Is the Docker socket safe to mount?** Anything that can talk to the Docker socket can control Docker; mounting it `:ro` does not change that (it only stops the file itself being replaced). Mindon therefore keeps container actions and shells **off** until an admin turns them on for a server, allows them only to admins, writes every one to the audit log, and never stops, restarts or removes its own container. If you never want actions on a machine, set `DISABLE_ACTIONS=true` on its agent (`MINDON_DISABLE_ACTIONS=true` for the hub's own host): the agent then refuses them even if the hub asks.
 
 **Podman?** Point `MINDON_DOCKER_SOCKET` / `DOCKER_SOCKET` at Podman's Docker-compatible socket.
 
-**How much does it use?** Measured on a 4-core VM: the hub idles at about 46 MiB of RAM with the local host and one remote agent, the agent at about 5 MiB. The hub image is about 32 MB and the agent image about 11 MB.
+**How much does it use?** Measured on a 4-core VM: the hub idles at about 46 MiB of RAM with the local host and one remote agent, the agent at about 5 MiB. The hub image is about 33 MB and the agent image about 11 MB. Stored logs take roughly 160 bytes per line on disk, including the search index.
 
 **How do I remove a server?** Server page → ⋯ → Remove server. This revokes its agent key immediately.
 
@@ -164,7 +173,7 @@ Layout: `cmd/hub` and `cmd/agent` are the two binaries; `internal/agent` holds t
 ## Roadmap
 
 1. ✅ Hub, local agent, remote agents, live metrics
-2. Logs: live tail, search, optional storage with retention, container actions and shell
+2. ✅ Logs: live tail, search, optional storage with retention, log alerts, container actions and shell
 3. Uptime checks, notifications (Discord, Telegram, ntfy, Gotify, Slack, email, webhooks), public status pages
 4. Alert rules and incidents: one timeline that links metrics, container events, logs and checks, with a likely cause
 5. Polish: roles, 2FA, OIDC, API keys, backups, Prometheus endpoint, PWA

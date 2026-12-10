@@ -19,12 +19,30 @@ const (
 	TypeMetricsHost       = "metrics.host"
 	TypeMetricsContainers = "metrics.containers"
 	TypeDockerEvent       = "docker.event"
+	TypeLogsChunk         = "logs.chunk"
+	TypeActionResult      = "action.result"
+	TypeExecOutput        = "exec.output"
+	TypeExecExit          = "exec.exit"
 )
 
 // Message types sent by the hub.
 const (
-	TypeWelcome = "welcome"
-	TypeRefused = "refused"
+	TypeWelcome         = "welcome"
+	TypeRefused         = "refused"
+	TypeLogsSubscribe   = "logs.subscribe"
+	TypeLogsUnsubscribe = "logs.unsubscribe"
+	TypeActionRun       = "action.run"
+	TypeExecStart       = "exec.start"
+	TypeExecInput       = "exec.input"
+	TypeExecResize      = "exec.resize"
+	TypeExecClose       = "exec.close"
+)
+
+// Features an agent can advertise in Hello.
+const (
+	FeatureLogs    = "logs"
+	FeatureActions = "actions"
+	FeatureExec    = "exec"
 )
 
 // Envelope wraps every message on the wire.
@@ -55,8 +73,9 @@ func (e Envelope) Decode(v any) error {
 
 // Hello is the first message an agent sends after connecting.
 type Hello struct {
-	AgentVersion  string `json:"agentVersion"`
-	ProtocolMajor int    `json:"protocolMajor"`
+	AgentVersion  string   `json:"agentVersion"`
+	ProtocolMajor int      `json:"protocolMajor"`
+	Features      []string `json:"features,omitempty"`
 	SystemInfo
 }
 
@@ -150,4 +169,94 @@ type DockerEvent struct {
 	Action   string `json:"action"` // start, die, oom, restart, health_status: unhealthy, ...
 	ExitCode string `json:"exitCode,omitempty"`
 	Time     int64  `json:"time"` // unix ms
+}
+
+// LogsSubscribe asks the agent to stream a container's logs. Since is unix
+// milliseconds (0 for none); Tail is the number of past lines to send first.
+type LogsSubscribe struct {
+	Sub      string `json:"sub"`
+	DockerID string `json:"dockerId"`
+	Since    int64  `json:"since,omitempty"`
+	Tail     int    `json:"tail"`
+	Follow   bool   `json:"follow"`
+}
+
+// LogsUnsubscribe stops a stream.
+type LogsUnsubscribe struct {
+	Sub string `json:"sub"`
+}
+
+// LogLine is one line of container output. Level is filled in by the hub.
+type LogLine struct {
+	TS     int64  `json:"ts"` // unix milliseconds
+	Stream string `json:"s"`  // "out" or "err"
+	Msg    string `json:"m"`
+	Level  string `json:"l,omitempty"`
+}
+
+// LogsChunk carries lines of one stream. End is set when the stream stopped
+// (the container exited, follow was off, or an error occurred).
+type LogsChunk struct {
+	Sub   string    `json:"sub"`
+	Lines []LogLine `json:"lines"`
+	End   bool      `json:"end,omitempty"`
+	Error string    `json:"error,omitempty"`
+}
+
+// Container actions.
+const (
+	ActionStart        = "start"
+	ActionStop         = "stop"
+	ActionRestart      = "restart"
+	ActionRemove       = "remove"
+	ActionPullRecreate = "pull_recreate"
+)
+
+// ActionRun asks the agent to change a container.
+type ActionRun struct {
+	ID       string `json:"id"`
+	Action   string `json:"action"`
+	DockerID string `json:"dockerId"`
+}
+
+// ActionResult answers ActionRun.
+type ActionResult struct {
+	ID          string `json:"id"`
+	OK          bool   `json:"ok"`
+	Error       string `json:"error,omitempty"`
+	Message     string `json:"message,omitempty"`
+	NewDockerID string `json:"newDockerId,omitempty"`
+}
+
+// ExecStart opens an interactive shell in a container.
+type ExecStart struct {
+	Session  string `json:"session"`
+	DockerID string `json:"dockerId"`
+	Cols     int    `json:"cols"`
+	Rows     int    `json:"rows"`
+}
+
+// ExecData carries terminal input (hub to agent) or output (agent to hub).
+type ExecData struct {
+	Session string `json:"session"`
+	Data    []byte `json:"data"`
+}
+
+// ExecResize changes the terminal size.
+type ExecResize struct {
+	Session string `json:"session"`
+	Cols    int    `json:"cols"`
+	Rows    int    `json:"rows"`
+}
+
+// ExecClose ends a shell session.
+type ExecClose struct {
+	Session string `json:"session"`
+}
+
+// ExecExit reports that a shell session ended.
+type ExecExit struct {
+	Session string `json:"session"`
+	Code    int    `json:"code"`
+	Error   string `json:"error,omitempty"`
 }

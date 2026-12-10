@@ -21,6 +21,9 @@ import (
 	"github.com/aljaz-h/mindon/internal/hub/gateway"
 	"github.com/aljaz-h/mindon/internal/hub/ingest"
 	"github.com/aljaz-h/mindon/internal/hub/live"
+	"github.com/aljaz-h/mindon/internal/hub/logs"
+	"github.com/aljaz-h/mindon/internal/hub/logstore"
+	"github.com/aljaz-h/mindon/internal/hub/relay"
 	"github.com/aljaz-h/mindon/internal/hub/store"
 	"github.com/aljaz-h/mindon/internal/protocol"
 	"github.com/aljaz-h/mindon/internal/version"
@@ -64,24 +67,32 @@ func run() error {
 
 	broker := live.NewBroker()
 	in := ingest.New(st, broker, log)
-	gw := gateway.New(st, in, log)
+	rl := relay.New()
+	gw := gateway.New(st, in, rl, log)
+	ls, err := logstore.Open(cfg.LogsDir(), int64(logs.DefaultSettings.DailyCapMB)<<20)
+	if err != nil {
+		return err
+	}
+	defer ls.Close()
+	lg := logs.New(st, rl, ls, in, log)
+	go lg.Run(ctx)
 
-	srv := &api.Server{Cfg: cfg, Store: st, Ingest: in, Live: broker, Gateway: gw, Log: log, Web: web.Dist(), InstallSh: deploy.InstallScript}
+	srv := &api.Server{Cfg: cfg, Store: st, Ingest: in, Live: broker, Gateway: gw, Relay: rl, Logs: lg, Log: log, Web: web.Dist(), InstallSh: deploy.InstallScript}
 
 	if cfg.LocalAgent {
-		if err := startLocalAgent(ctx, cfg, st, in, log); err != nil {
+		if err := startLocalAgent(ctx, cfg, st, in, rl, log); err != nil {
 			return err
 		}
 	}
 	if cfg.Demo {
-		d := demo.New(st, in, log)
+		d := demo.New(st, in, rl, ls, log)
 		if err := d.Start(ctx); err != nil {
 			return err
 		}
 		srv.Demo = d
 		log.Info("demo mode", "email", demo.AdminEmail, "password", demo.AdminPassword)
 	}
-	go maintenance(ctx, st, cfg.Retention, log)
+	go maintenance(ctx, st, lg, cfg.Retention, log)
 
 	httpSrv := &http.Server{Addr: cfg.Addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
@@ -102,7 +113,7 @@ func run() error {
 }
 
 // startLocalAgent monitors the machine the hub runs on, in-process.
-func startLocalAgent(ctx context.Context, cfg config.Config, st *store.Store, in *ingest.Service, log *slog.Logger) error {
+func startLocalAgent(ctx context.Context, cfg config.Config, st *store.Store, in *ingest.Service, rl *relay.Relay, log *slog.Logger) error {
 	col := agent.NewCollector(cfg.DockerSocket, log)
 	info := col.SystemInfo(ctx)
 	name := cfg.LocalName
@@ -115,10 +126,12 @@ func startLocalAgent(ctx context.Context, cfg config.Config, st *store.Store, in
 	if err := st.EnsureLocalSystem(ctx, LocalSystemID, name); err != nil {
 		return fmt.Errorf("create local system: %w", err)
 	}
-	hello := protocol.Hello{AgentVersion: version.Version + " · built-in", ProtocolMajor: version.ProtocolMajor, SystemInfo: info}
+	ctrl := col.Controller(!cfg.DisableActions)
+	hello := protocol.Hello{AgentVersion: version.Version + " · built-in", ProtocolMajor: version.ProtocolMajor, Features: ctrl.Features(), SystemInfo: info}
 	if err := in.Hello(ctx, LocalSystemID, hello); err != nil {
 		return err
 	}
+	rl.Attach(LocalSystemID, localLink{ctx: ctx, ctrl: ctrl, rl: rl})
 	if !col.HasDocker() {
 		log.Info("no Docker socket visible: monitoring the host only", "socket", cfg.DockerSocket)
 	}
@@ -130,8 +143,20 @@ func startLocalAgent(ctx context.Context, cfg config.Config, st *store.Store, in
 	return nil
 }
 
+// localLink connects the relay to the built-in agent's controller in-process.
+type localLink struct {
+	ctx  context.Context
+	ctrl *agent.Controller
+	rl   *relay.Relay
+}
+
+func (l localLink) Send(_ context.Context, env protocol.Envelope) error {
+	l.ctrl.Handle(l.ctx, env, func(reply protocol.Envelope) { l.rl.Handle(LocalSystemID, reply) })
+	return nil
+}
+
 // maintenance rolls up metrics every minute and prunes old data hourly.
-func maintenance(ctx context.Context, st *store.Store, ret store.Retention, log *slog.Logger) {
+func maintenance(ctx context.Context, st *store.Store, lg *logs.Service, ret store.Retention, log *slog.Logger) {
 	rollup := time.NewTicker(time.Minute)
 	defer rollup.Stop()
 	prune := time.NewTicker(time.Hour)
@@ -139,6 +164,7 @@ func maintenance(ctx context.Context, st *store.Store, ret store.Retention, log 
 	if err := st.Prune(ctx, time.Now(), ret); err != nil {
 		log.Warn("prune", "err", err)
 	}
+	lg.Prune(time.Now())
 	for {
 		select {
 		case <-ctx.Done():
@@ -151,6 +177,7 @@ func maintenance(ctx context.Context, st *store.Store, ret store.Retention, log 
 			if err := st.Prune(ctx, time.Now(), ret); err != nil && ctx.Err() == nil {
 				log.Warn("prune", "err", err)
 			}
+			lg.Prune(time.Now())
 		}
 	}
 }

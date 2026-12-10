@@ -69,6 +69,9 @@ export interface System {
   status: SystemStatus;
   lastSeenAt: number;
   createdAt: number;
+  actionsEnabled: boolean;
+  logStorage: boolean;
+  agentFeatures: string[] | null;
 }
 
 export interface SystemView extends System {
@@ -115,6 +118,7 @@ export interface MindonEvent {
   kind: string;
   severity: Severity;
   text: string;
+  ref?: string;
 }
 
 export interface Overview {
@@ -133,6 +137,7 @@ export interface SystemDetail extends SystemView {
   containerList: LiveContainer[];
   events: MindonEvent[];
   agentConnected: boolean;
+  logOverrides: Record<string, "on" | "off">;
 }
 
 export interface HostSeries {
@@ -159,4 +164,71 @@ export interface Enrollment {
   hubUrl: string;
   insecure: boolean;
   snippets: { compose: string; oneliner: string; systemd: string };
+}
+
+export interface ContainerDetail extends LiveContainer {
+  systemId: string;
+  systemName: string;
+  logStorage: "inherit" | "on" | "off";
+  storesLogs: boolean;
+  actionsEnabled: boolean;
+  agentActions: boolean;
+  agentOnline: boolean;
+  lastAlert: MindonEvent | null;
+}
+
+export type ContainerAction = "start" | "stop" | "restart" | "remove" | "pull_recreate";
+
+export interface ActionResult {
+  ok: boolean;
+  message?: string;
+  error?: string;
+  newDockerId?: string;
+}
+
+export interface StoredLine {
+  containerId: number;
+  ts: number;
+  s: "out" | "err";
+  l?: "error" | "warn" | "info" | "debug" | "";
+  m: string;
+}
+
+export interface LogSearchResult {
+  lines: StoredLine[];
+  more: boolean;
+  partial: boolean;
+  tookMs: number;
+}
+
+export interface LogSettings {
+  retentionDays: number;
+  dailyCapMB: number;
+  days: { day: string; bytes: number; capped: boolean }[] | null;
+  following: number;
+}
+
+export interface LogAlert {
+  id: number;
+  name: string;
+  systemId: string;
+  containerName: string;
+  pattern: string;
+  threshold: number;
+  windowSec: number;
+  cooldownSec: number;
+  enabled: boolean;
+  lastFiredAt: number;
+  createdAt: number;
+}
+
+export interface AuditEntry {
+  id: number;
+  ts: number;
+  userEmail: string;
+  ip: string;
+  action: string;
+  target: string;
+  detail: string;
+  ok: boolean;
 }
