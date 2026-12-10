@@ -47,7 +47,7 @@ type testHub struct {
 
 func newTestHub(t *testing.T) *testHub { t.Helper(); return newTestHubWith(t, config.Config{}) }
 
-func newTestHubWith(t *testing.T, cfg config.Config) *testHub {
+func newTestHubWith(t *testing.T, cfg config.Config, opts ...func(*Server)) *testHub {
 	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "mindon.db"))
@@ -84,6 +84,9 @@ func newTestHubWith(t *testing.T, cfg config.Config) *testHub {
 		srv.Cfg.DataDir = t.TempDir()
 	}
 	srv.Backups = backup.New(st, box, srv.Cfg.DataDir, log)
+	for _, o := range opts {
+		o(srv)
+	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	jar, _ := cookiejar.New(nil)

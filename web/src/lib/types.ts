@@ -22,6 +22,8 @@ export interface Me {
 export interface SetupStatus {
   needsSetup: boolean;
   demo: boolean;
+  /** A fresh hub prints a one-time code in its log that creating the admin needs. */
+  setupCodeRequired?: boolean;
   sso?: { name: string; passwordHidden: boolean };
 }
 

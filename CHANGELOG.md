@@ -22,6 +22,15 @@ The first published release: it also includes everything from the earlier phases
 - **i18n-ready strings:** `t()` with an English catalogue for the shell, sign-in, settings and palette.
 - Settings is now tabbed: Account, Users, Notifications, Logs, Backups, Agents, API, Audit log, About (`/settings?tab=…`).
 
+### Security
+- **Setup code:** a fresh hub prints a one-time code in its log, and creating the first admin needs it, so someone who reaches a new install before you can't claim it (`MINDON_SETUP_CODE` sets a fixed one).
+- **Forwarded addresses can't be spoofed:** `X-Forwarded-For` is believed only from a private or loopback peer (your reverse proxy), or the ranges in `MINDON_TRUSTED_PROXIES`, and read from the right. Before, any client could send a new address with each request and dodge the sign-in limit.
+- **Per-account sign-in limit** (30 per 15 minutes) on top of the per-address one, and on two-factor codes per account, so a botnet or a known password can't buy unlimited guesses.
+- **Bounded password hashing:** at most one argon2id hash per CPU core runs at once, so a burst of sign-ins can't run the hub out of memory.
+- **Monitors can't reach cloud metadata** (`169.254.0.0/16`, `fe80::/10`, AWS IPv6 and Alibaba endpoints), checked on the resolved address, so an editor can't read the VPS's instance credentials through a JSON-path check.
+- **Single sign-on requires HTTPS** for the provider and its token endpoint (plain HTTP only to localhost), since the ID token is trusted because of TLS.
+- CI runs `govulncheck` and `npm audit` for the shipped dependencies; the compose file and README warn that Docker's published ports bypass `ufw`.
+
 ### Verified
 - `make e2e`: an admin adds a viewer who turns on 2FA, signs in again with a code (a replayed code is refused); a viewer API key reads `/metrics` and the API but can't write; back up now, download, and "Add monitor" from ⌘K (`e2e/5-polish.spec.ts`), alongside all earlier flows.
 - A live restore: download a backup, add a user, restore the backup, restart from the browser: the hub comes back by itself and the user is gone.

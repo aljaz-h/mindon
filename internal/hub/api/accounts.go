@@ -93,12 +93,21 @@ func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "this sign-in expired: enter your password again")
 		return
 	}
+	// Each ticket allows 5 tries, but someone with the password can fetch
+	// new tickets: cap the codes tried per account as well.
+	codeKey := fmt.Sprintf("totp:%d", u.ID)
+	if !s.accountLimit.Allow(codeKey) {
+		w.Header().Set("Retry-After", "900")
+		writeError(w, http.StatusTooManyRequests, "too many wrong codes: wait 15 minutes")
+		return
+	}
 	if !s.checkSecondFactor(r, u, in.Code) {
 		writeError(w, http.StatusUnauthorized, "wrong code")
 		return
 	}
 	s.tickets.done(in.Ticket)
 	s.loginLimit.Reset(clientIP(r))
+	s.accountLimit.Reset(codeKey)
 	s.finishLogin(w, r, u)
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/aljaz-h/mindon/deploy"
 	"github.com/aljaz-h/mindon/internal/agent"
 	"github.com/aljaz-h/mindon/internal/hub/api"
+	"github.com/aljaz-h/mindon/internal/hub/auth"
 	"github.com/aljaz-h/mindon/internal/hub/backup"
 	"github.com/aljaz-h/mindon/internal/hub/config"
 	"github.com/aljaz-h/mindon/internal/hub/demo"
@@ -118,6 +119,14 @@ func run() error {
 	srv := &api.Server{Cfg: cfg, Store: st, Ingest: in, Live: broker, Gateway: gw, Relay: rl, Logs: lg, Monitors: eng, Checker: checker,
 		Notifier: notifier, Log: log, Web: web.Dist(), InstallSh: deploy.InstallScript, Box: box}
 	srv.Backups = backup.New(st, box, cfg.DataDir, log)
+	if n, err := st.CountUsers(ctx); err == nil && n == 0 && !cfg.Demo {
+		srv.SetupCode = cfg.SetupCode
+		if srv.SetupCode == "" {
+			srv.SetupCode = auth.NewRecoveryCodes(1)[0]
+		}
+		fmt.Fprintf(os.Stderr, "\n  First start: open Mindon in your browser and enter this setup code\n  to create the admin account:  %s\n\n", srv.SetupCode)
+		log.Info("waiting for the first admin account; the setup code is printed above")
+	}
 	go srv.Backups.Run(ctx)
 	srv.Updates = update.New(version.Version, cfg.UpdateCheck && !cfg.Demo, log)
 	go srv.Updates.Run(ctx)

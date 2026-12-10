@@ -27,7 +27,15 @@ curl -fsSLO https://raw.githubusercontent.com/aljaz-h/mindon/main/deploy/docker-
 docker compose up -d
 ```
 
-Open `http://YOUR-SERVER:8090`, create the admin account, and the host plus its containers appear within seconds. That is the whole setup: one container, no config file, no database server.
+Get the one-time setup code from the log:
+
+```bash
+docker logs mindon
+```
+
+Open `http://YOUR-SERVER:8090`, enter the code, create the admin account, and the host plus its containers appear within seconds. That is the whole setup: one container, no config file, no database server. (The code means a stranger who finds a fresh hub before you do can't claim it.)
+
+On a server reachable from the internet, read [Running on a VPS](#running-on-a-vps) first.
 
 The compose file is short enough to paste:
 
@@ -134,6 +142,8 @@ Everything has a default. Set these only if you need them:
 | `MINDON_RETENTION_RAW` / `_1M` / `_1H` | `24h` / `7d` / `365d` | How long 10-second, 1-minute and 1-hour data is kept |
 | `MINDON_SECRET` | generated into `/data/secret.key` | Key that encrypts notification channel settings (webhook URLs, tokens, SMTP passwords). Back it up with the database; without it those settings can't be read and must be re-entered. |
 | `MINDON_DISABLE_ACTIONS` | `false` | Make the built-in agent refuse container actions and shells, whatever the settings say |
+| `MINDON_TRUSTED_PROXIES` | private addresses | Who may set `X-Forwarded-For`: `none`, or addresses/CIDRs such as `172.18.0.0/16` |
+| `MINDON_SETUP_CODE` | random, printed on first start | Fixed setup code for scripted installs |
 | `MINDON_UPDATE_CHECK` | `true` | Look for new releases on GitHub once a day (nothing about you is sent) |
 | `MINDON_METRICS_PUBLIC` | `false` | Serve `/metrics` without an API key, for a scraper on a trusted network |
 | `MINDON_OIDC_ISSUER` | – | Turns on single sign-on, e.g. `https://auth.example.com/application/o/mindon` |
@@ -179,6 +189,17 @@ A backup is one compressed SQLite file with everything except stored logs. Secre
 ```bash
 curl -H "Authorization: Bearer mdk_admin_key" -o mindon.db.gz https://mindon.example.com/api/backups/download
 ```
+
+### Running on a VPS
+
+1. **Don't publish port 8090 to the internet.** Docker's published ports bypass `ufw` and most host firewalls. With a reverse proxy on the same host, publish it on localhost only: `ports: ["127.0.0.1:8090:8090"]`. With the proxy in the same Docker network, remove `ports` entirely.
+2. **Use HTTPS** through Caddy, Traefik or Nginx (below). Remote agents refuse plain `ws://` anyway.
+3. **Create the admin right away** with the setup code from `docker logs mindon`.
+4. **Turn on two-factor sign-in** under Settings → Account.
+5. **Rate limits:** sign-ins are limited per address (10 per 5 minutes) and per account (30 per 15 minutes). Mindon takes the visitor's address from `X-Forwarded-For` only when the request comes from a private or loopback address, i.e. your proxy. If something else can reach the hub from a private address, list your proxy explicitly: `MINDON_TRUSTED_PROXIES=172.18.0.0/16`.
+6. **Back up** `secret.key` together with the database (Settings → Backups).
+
+Monitors refuse link-local addresses (`169.254.0.0/16`, `fe80::/10`) and other cloud metadata endpoints, so an editor can't use a monitor to read your VPS provider's instance credentials.
 
 ### HTTPS and reverse proxies
 

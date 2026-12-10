@@ -60,11 +60,17 @@ type Server struct {
 	Updates   *update.Checker
 	// Restart stops the hub and starts it again in place; nil when the
 	// process cannot re-execute itself.
-	Restart    func()
+	Restart func()
+	// SetupCode must accompany the first admin's creation, so a stranger who
+	// finds a fresh hub first cannot claim it. Empty means not required
+	// (demo mode, tests, or an admin already exists).
+	SetupCode  string
 	loginLimit *auth.Limiter
-	tickets    ticketStore
-	oidc       *oidcClient
-	baseURL    atomic.Value // string: last URL a signed-in browser used
+	// accountLimit slows guessing one account from many addresses.
+	accountLimit *auth.Limiter
+	tickets      ticketStore
+	oidc         *oidcClient
+	baseURL      atomic.Value // string: last URL a signed-in browser used
 }
 
 // BaseURL is the hub's address for links in notifications: MINDON_PUBLIC_URL,
@@ -80,9 +86,15 @@ func (s *Server) BaseURL() string {
 // Handler builds the HTTP handler.
 func (s *Server) Handler() http.Handler {
 	s.loginLimit = auth.NewLimiter(10, 5*time.Minute)
+	s.accountLimit = auth.NewLimiter(30, 15*time.Minute)
 	s.oidc = newOIDC(s.Cfg.OIDC)
 	r := chi.NewRouter()
-	r.Use(middleware.RealIP)
+	trust, err := parseProxyTrust(s.Cfg.TrustedProxies)
+	if err != nil {
+		s.Log.Warn("ignoring forwarded headers", "err", err)
+		trust = proxyTrust{none: true}
+	}
+	r.Use(realIP(trust))
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeaders)
 
@@ -282,8 +294,8 @@ func decode(r *http.Request, v any) error {
 	return nil
 }
 
-// clientIP is the address used for rate limiting. chi's RealIP already
-// applied X-Forwarded-For / X-Real-IP.
+// clientIP is the address used for rate limiting; realIP has already
+// replaced a trusted proxy's address with the browser's.
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

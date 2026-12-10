@@ -84,7 +84,7 @@ function AppRoot() {
     );
   }
   if (!setup.data || me.isLoading) return <Splash />;
-  if (setup.data.needsSetup) return <SetupPage />;
+  if (setup.data.needsSetup) return <SetupPage codeRequired={!!setup.data.setupCodeRequired} />;
   if (!me.data) return <LoginPage status={setup.data} />;
   return <Shell />;
 }

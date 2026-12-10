@@ -22,6 +22,8 @@ jobs:
         run: docker pull alpine:3.20
       - name: Test (includes Docker integration against the runner's socket)
         run: make test-go
+      - name: Known vulnerabilities in Go dependencies and the standard library
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./cmd/... ./internal/...
 
   web:
     runs-on: ubuntu-latest
@@ -33,6 +35,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: cd web && npm ci --no-audit --no-fund
+      - name: Known vulnerabilities in shipped npm packages
+        run: cd web && npm audit --omit=dev --audit-level=high
       - name: Typecheck and unit tests
         run: cd web && npm run typecheck && npm test
       - name: Build

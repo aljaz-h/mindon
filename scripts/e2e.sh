@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 PORT="${E2E_PORT:-18190}"
 DATA="$(mktemp -d)"
 go build -o "$DATA/mindon" ./cmd/hub
-MINDON_DATA="$DATA" MINDON_ADDR="127.0.0.1:$PORT" "$DATA/mindon" >"$DATA/hub.log" 2>&1 &
+MINDON_SETUP_CODE=e2e-setup-code MINDON_DATA="$DATA" MINDON_ADDR="127.0.0.1:$PORT" "$DATA/mindon" >"$DATA/hub.log" 2>&1 &
 PID=$!
 # With Docker available, two throwaway containers feed the log tests: a quiet
 # one with mixed levels and a firehose at ~1,000 lines/s.

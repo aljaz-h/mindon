@@ -213,7 +213,7 @@ func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "database error")
 		return
 	}
-	out := map[string]any{"needsSetup": n == 0, "demo": s.Cfg.Demo}
+	out := map[string]any{"needsSetup": n == 0, "demo": s.Cfg.Demo, "setupCodeRequired": n == 0 && s.SetupCode != ""}
 	if s.oidc != nil {
 		out["sso"] = map[string]any{"name": s.Cfg.OIDC.Name, "passwordHidden": s.Cfg.OIDC.DisablePassword}
 	}
@@ -221,9 +221,10 @@ func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 type credentials struct {
-	Email    string `json:"email"`
-	Name     string `json:"name,omitempty"`
-	Password string `json:"password"`
+	Email     string `json:"email"`
+	Name      string `json:"name,omitempty"`
+	Password  string `json:"password"`
+	SetupCode string `json:"setupCode,omitempty"`
 }
 
 const minPasswordLen = 8
@@ -233,6 +234,18 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	if err := decode(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if s.SetupCode != "" {
+		if !s.loginLimit.Allow(clientIP(r)) {
+			w.Header().Set("Retry-After", "300")
+			writeError(w, http.StatusTooManyRequests, "too many attempts: wait a few minutes")
+			return
+		}
+		want, got := auth.NormalizeRecoveryCode(s.SetupCode), auth.NormalizeRecoveryCode(in.SetupCode)
+		if subtle.ConstantTimeCompare([]byte(want), []byte(got)) != 1 {
+			writeError(w, http.StatusForbidden, "wrong setup code: it is printed in the hub's log (docker logs mindon)")
+			return
+		}
 	}
 	in.Email = strings.TrimSpace(in.Email)
 	if _, err := mail.ParseAddress(in.Email); err != nil {
@@ -273,7 +286,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := clientIP(r)
-	if !s.loginLimit.Allow(key) {
+	acct := "acct:" + strings.ToLower(strings.TrimSpace(in.Email))
+	if !s.loginLimit.Allow(key) || !s.accountLimit.Allow(acct) {
 		w.Header().Set("Retry-After", "300")
 		writeError(w, http.StatusTooManyRequests, "too many sign-in attempts: wait a few minutes")
 		return
@@ -293,6 +307,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.loginLimit.Reset(key)
+	s.accountLimit.Reset(acct)
 	s.finishLogin(w, r, u)
 }
 

@@ -37,6 +37,12 @@ type Config struct {
 	UpdateCheck bool
 	// MetricsPublic serves /metrics without an API key.
 	MetricsPublic bool
+	// SetupCode, if set, replaces the random code that guards creating the
+	// first admin (for scripted installs and tests).
+	SetupCode string
+	// TrustedProxies lists who may set X-Forwarded-For: empty for any
+	// private address, "none", or CIDRs.
+	TrustedProxies string
 }
 
 // OIDC configures optional single sign-on. It is on when Issuer is set.
@@ -71,6 +77,8 @@ func Load(args []string) (Config, error) {
 		Retention:      store.DefaultRetention,
 		UpdateCheck:    envBool("MINDON_UPDATE_CHECK", true),
 		MetricsPublic:  envBool("MINDON_METRICS_PUBLIC", false),
+		SetupCode:      env("MINDON_SETUP_CODE", ""),
+		TrustedProxies: env("MINDON_TRUSTED_PROXIES", ""),
 		OIDC: OIDC{
 			Issuer:          strings.TrimRight(env("MINDON_OIDC_ISSUER", ""), "/"),
 			ClientID:        env("MINDON_OIDC_CLIENT_ID", ""),

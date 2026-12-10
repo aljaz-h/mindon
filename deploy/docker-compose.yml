@@ -1,11 +1,13 @@
 # Mindon hub: one container, nothing else to configure.
-#   docker compose up -d   →   open http://SERVER:8090
+#   docker compose up -d   →   docker logs mindon (setup code)   →   open http://SERVER:8090
 services:
   mindon:
     image: ghcr.io/aljaz-h/mindon:latest
     container_name: mindon
     restart: unless-stopped
     ports:
+      # On a VPS behind a reverse proxy, use "127.0.0.1:8090:8090": Docker's
+      # published ports bypass ufw and most host firewalls.
       - "8090:8090"
     volumes:
       - mindon-data:/data

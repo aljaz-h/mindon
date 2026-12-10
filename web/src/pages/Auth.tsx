@@ -63,8 +63,9 @@ function useAuthSubmit(path: string) {
   return { error, busy, submit };
 }
 
-export function SetupPage() {
+export function SetupPage({ codeRequired }: { codeRequired: boolean }) {
   const { error, busy, submit } = useAuthSubmit("/api/setup");
+  const [setupCode, setSetupCode] = useState("");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -74,9 +75,25 @@ export function SetupPage() {
         className="space-y-5"
         onSubmit={(e) => {
           e.preventDefault();
-          submit({ email, name, password });
+          submit(codeRequired ? { setupCode, email, name, password } : { email, name, password });
         }}
       >
+        {codeRequired && (
+          <label className="block">
+            <span className="mb-2 block text-[15px]">{t("auth.setupCode")}</span>
+            <input
+              className={input + " font-mono"}
+              required
+              autoComplete="one-time-code"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={setupCode}
+              onChange={(e) => setSetupCode(e.target.value)}
+              placeholder="xxxx-xxxx-xxxx"
+            />
+            <span className="mt-1.5 block text-sm text-muted">{t("auth.setupCodeHint")}</span>
+          </label>
+        )}
         <label className="block">
           <span className="mb-2 block text-[15px]">{t("auth.name")}</span>
           <input className={input} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada" />

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -75,6 +76,13 @@ func (o *oidcClient) discover(ctx context.Context) (*oidcMeta, error) {
 	}
 	if m.AuthURL == "" || m.TokenURL == "" {
 		return nil, errors.New("provider settings lack authorization or token endpoint")
+	}
+	// The ID token's signature is not checked because it comes straight
+	// from the token endpoint over TLS; without TLS that trust is gone.
+	for _, u := range []string{o.cfg.Issuer, m.TokenURL} {
+		if !secureURL(u) {
+			return nil, fmt.Errorf("%s must use https", u)
+		}
 	}
 	if strings.TrimRight(m.Issuer, "/") != o.cfg.Issuer {
 		return nil, fmt.Errorf("provider says its issuer is %q, not %q", m.Issuer, o.cfg.Issuer)
@@ -359,4 +367,24 @@ func firstNonEmpty(v ...string) string {
 		}
 	}
 	return ""
+}
+
+// secureURL accepts https, and plain http only to this machine (for testing).
+func secureURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	if u.Scheme != "http" {
+		return false
+	}
+	h := u.Hostname()
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }

@@ -7,8 +7,13 @@ test.describe.configure({ mode: "serial" });
 test("first run: create admin, see the local host", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Welcome to Mindon" })).toBeVisible();
+  // scripts/e2e.sh sets MINDON_SETUP_CODE; a real install prints a random one.
+  await page.getByLabel("Setup code").fill("wrong-code");
   await page.getByLabel("Email").fill("admin@example.com");
   await page.getByLabel("Password").fill("correct-horse");
+  await page.getByRole("button", { name: "Create admin account" }).click();
+  await expect(page.getByRole("alert")).toContainText("wrong setup code");
+  await page.getByLabel("Setup code").fill("E2E-SETUP-CODE");
   await page.getByRole("button", { name: "Create admin account" }).click();
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   // Local host shows up with live metrics within 15 seconds.

@@ -164,3 +164,11 @@ Choices made where the spec left room, following its rule: pick the simpler opti
 **i18n is a tiny `t()` with an English catalogue,** not a library: keys grouped by screen, `{name}` placeholders, plurals via `Intl.PluralRules`. The shell, sign-in, settings, palette and every new screen use it; older screens move over as they are touched. Adding a language is one catalogue file and `addCatalog`.
 
 **Phones get one pane at a time.** Below 768 px the sidebar becomes a drawer behind a top bar with search, the logs page shows either the container list or one log pane, and log rows put time and level above the message.
+
+## Security review before 0.5.0
+
+**A setup code instead of "first visitor wins".** A hub with no users prints a random code (60 bits) to its log, and `/api/setup` needs it. Reading `docker logs` proves access to the server, which is exactly who should become admin, and it costs one copy-paste. Binding to localhost by default was the alternative, but it breaks the "open http://server:8090" first run on a home network.
+
+**Which `X-Forwarded-For` to believe.** By default, any loopback or private peer is a trusted proxy, and the header is walked from the right, skipping trusted hops. That works unconfigured behind Caddy, Traefik or Nginx on the same host or Docker network. It is not airtight: with Docker's userland proxy, direct visitors can appear to come from the bridge gateway (a private address). So `MINDON_TRUSTED_PROXIES` narrows it, and the per-account limit (30 per 15 minutes, also on 2FA codes) bounds guessing whatever the address. The account limit can lock the real owner out for 15 minutes while an attack is going on; that's the price of bounding guesses.
+
+**Monitors may reach private networks, but not metadata services.** Checking internal services is the point of a monitor, so RFC 1918 addresses stay allowed. Link-local addresses and known metadata IPs are refused in the dialer's `Control` hook, after DNS resolution, so a hostname pointing there doesn't get around it. Admins still have container shells, so this protects against editors, not admins.

@@ -42,6 +42,8 @@ export const en = {
   "auth.setupTitle": "Welcome to Mindon",
   "auth.setupSubtitle": "Create the admin account. The server this runs on is already being monitored.",
   "auth.passwordHint": "At least 8 characters.",
+  "auth.setupCode": "Setup code",
+  "auth.setupCodeHint": "Printed in the hub's log on first start, so only someone with access to the server can create the admin. With Docker: docker logs mindon",
   "auth.createAdmin": "Create admin account",
   "auth.creating": "Creating account…",
   "auth.failed": "Something went wrong",
