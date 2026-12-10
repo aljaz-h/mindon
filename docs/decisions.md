@@ -172,3 +172,7 @@ Choices made where the spec left room, following its rule: pick the simpler opti
 **Which `X-Forwarded-For` to believe.** By default, any loopback or private peer is a trusted proxy, and the header is walked from the right, skipping trusted hops. That works unconfigured behind Caddy, Traefik or Nginx on the same host or Docker network. It is not airtight: with Docker's userland proxy, direct visitors can appear to come from the bridge gateway (a private address). So `MINDON_TRUSTED_PROXIES` narrows it, and the per-account limit (30 per 15 minutes, also on 2FA codes) bounds guessing whatever the address. The account limit can lock the real owner out for 15 minutes while an attack is going on; that's the price of bounding guesses.
 
 **Monitors may reach private networks, but not metadata services.** Checking internal services is the point of a monitor, so RFC 1918 addresses stay allowed. Link-local addresses and known metadata IPs are refused in the dialer's `Control` hook, after DNS resolution, so a hostname pointing there doesn't get around it. Admins still have container shells, so this protects against editors, not admins.
+
+## Go toolchain in CI and releases
+
+Workflows install the latest Go 1.26 patch (`go-version: "1.26"`, `check-latest: true`) instead of the `go 1.26.0` line in `go.mod`. The `go` line is the minimum language version; building release binaries with it left 14 standard-library vulnerabilities in the 0.5.0 agent binaries that govulncheck flagged. Docker images already used `golang:1.26-alpine`, the latest patch.
