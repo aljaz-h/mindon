@@ -64,7 +64,7 @@ export function SettingsPage({ tab }: { tab: SettingsTab }) {
   return (
     <>
       <PageHeader title={t("settings.title")} actions={false} />
-      <div role="tablist" aria-label={t("settings.title")} className="-mx-1 mb-6 flex gap-1 overflow-x-auto border-b border-divider px-1">
+      <div role="tablist" aria-label={t("settings.title")} className="tab-strip mb-6 max-w-5xl">
         {tabs.map((x) => (
           <button
             key={x}
@@ -75,7 +75,7 @@ export function SettingsPage({ tab }: { tab: SettingsTab }) {
             aria-controls="settings-panel"
             onClick={() => navigate({ to: "/settings", search: x === "account" ? {} : { tab: x } })}
             className={clsx(
-              "-mb-px shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-[15px]",
+              "shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-[15px]",
               active === x ? "border-accent font-medium text-text" : "border-transparent text-muted hover:text-text",
             )}
           >

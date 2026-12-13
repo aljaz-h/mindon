@@ -35,7 +35,7 @@ func newService(t *testing.T) (*Service, *store.Store, string) {
 func TestFolderBackupPruneAndRestore(t *testing.T) {
 	ctx := context.Background()
 	svc, st, dir := newService(t)
-	if _, err := st.CreateFirstAdmin(ctx, "a@example.com", "", "hash"); err != nil {
+	if _, err := st.CreateFirstAdmin(ctx, "a@example.com", "a@example.com", "", "hash"); err != nil {
 		t.Fatal(err)
 	}
 	folder := filepath.Join(dir, "backups")

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.0 (2026-12-13): users with usernames, stack grouping, stored-log fix
+
+### Added
+- **Usernames.** Accounts sign in with a username or their email. Email is now optional; existing accounts keep their email as their username, which can be changed in Settings → Account.
+- **Users you create choose their own password.** An admin adds a user with a username, an optional email, a name, a role and a starting password. By default that password is temporary: at the first sign-in the person must pick a new one before anything else opens. Admins can edit anyone's username, email and name, and **Set password** (optionally temporary again, optionally turning off two-factor sign-in).
+- **Locked out?** `docker exec mindon mindon reset-password USERNAME` prints a temporary password; `--disable-2fa` also turns off two-factor sign-in. Run it without a name to list the accounts.
+- **Containers grouped by stack.** On each server, containers are grouped by compose project (or swarm stack, or a `mindon.group=<name>` label you set), with unlabelled containers that share a name prefix (`immich_server`, `immich_redis`) grouped too. Each group shows how many are running and its summed CPU, memory and network, and collapses (remembered per browser). The Updates page uses the same groups.
+- `deploy/.env.example` lists the optional settings, with how to generate `MINDON_SECRET`. The hub warns at start when `MINDON_SECRET` is shorter than 32 characters.
+
+### Changed
+- The sidebar is split into sections (Infrastructure, Uptime & alerts) with dividers; Updates moved next to Containers.
+- Charts follow their column when the window or phone narrows (before, they could only grow), keep their data when they redraw, and can be read by dragging a finger along them.
+- Tab bars no longer show scroll arrows, scrollbars are thin and dark throughout, and the Account card's two columns line up.
+- Page headers keep their buttons on the right when the subtitle is long.
+
+### Fixed
+- **Stored logs and log alerts missed lines.** A line printed in the same millisecond as the one before it (bursts, multi-line output, stack traces), or a stderr line arriving just behind stdout, was taken for a repeat and dropped. In a test container printing two lines at a time, only 1 in 20 of the second lines was stored. Now every line is kept, and after a reconnect exactly the lines already stored are skipped. The live log view was not affected.
+- A freshly created admin was shown "Set a password" instead of "Change password" until the page was reloaded.
+- Migrations that rebuild a table now run with foreign keys off (SQLite's documented procedure) and check them before committing.
+
 ## 0.6.0 (2026-12-10): Phase 6, image updates and a start page
 
 ### Added

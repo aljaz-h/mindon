@@ -30,10 +30,10 @@ func TestMigrateIsIdempotent(t *testing.T) {
 func TestFirstAdminOnlyOnce(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	if _, err := s.CreateFirstAdmin(ctx, "a@example.com", "A", "h"); err != nil {
+	if _, err := s.CreateFirstAdmin(ctx, "a@example.com", "a@example.com", "A", "h"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateFirstAdmin(ctx, "b@example.com", "B", "h"); !errors.Is(err, ErrSetupDone) {
+	if _, err := s.CreateFirstAdmin(ctx, "b@example.com", "b@example.com", "B", "h"); !errors.Is(err, ErrSetupDone) {
 		t.Fatalf("second admin: got %v, want ErrSetupDone", err)
 	}
 	u, err := s.UserByEmail(ctx, "A@EXAMPLE.com")

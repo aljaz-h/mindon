@@ -128,6 +128,7 @@ func (s *Server) Handler() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(requireAuth)
 			r.Use(requireCSRF)
+			r.Use(requirePasswordChosen)
 			r.Get("/auth/me", s.me)
 			r.Post("/auth/logout", s.logout)
 			r.Group(func(r chi.Router) {

@@ -37,8 +37,8 @@ export function AccountCard() {
   const me = useMe();
   const qc = useQueryClient();
   const u = me.data?.user;
-  const [name, setName] = useState(u?.name ?? "");
-  const [saved, setSaved] = useState("");
+  const [profile, setProfile] = useState({ username: u?.username ?? "", email: u?.email ?? "", name: u?.name ?? "" });
+  const [saved, setSaved] = useState<{ ok: boolean; text: string } | null>(null);
   const [pw, setPw] = useState({ current: "", new: "" });
   const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,6 +48,7 @@ export function AccountCard() {
     <Card>
       <CardHeader
         title={t("account.title")}
+        subtitle={t(`account.role.${u.role}` as const) + (u.sso ? ` · ${t("account.sso")}` : "")}
         right={
           <Button
             size="sm"
@@ -61,40 +62,60 @@ export function AccountCard() {
           </Button>
         }
       />
-      <div className="grid gap-8 px-6 pb-6 md:grid-cols-2">
-        <div className="space-y-4">
-          <div>
-            <p className="font-medium">{u.email}</p>
-            <p className="mt-1 text-sm text-muted">{t(`account.role.${u.role}` as const)}</p>
-            {u.sso && <p className="mt-1 text-sm text-muted">{t("account.sso")}</p>}
-          </div>
-          <form
-            className="flex items-end gap-3"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setSaved("");
-              try {
-                await api("/api/account", { method: "PUT", body: { name } });
-                qc.setQueryData<Me | null>(keys.me, (old) => (old ? { ...old, user: { ...old.user, name } } : old));
-                setSaved(t("account.saved"));
-              } catch (err) {
-                setSaved(errText(err));
-              }
-            }}
-          >
-            <Field label={t("account.name")} className="flex-1">
-              <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
-            </Field>
-            <Button type="submit">{t("account.save")}</Button>
-          </form>
+      <div className="grid gap-x-10 gap-y-8 px-6 pb-6 md:grid-cols-2">
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setSaved(null);
+            try {
+              const body = u.sso ? { username: profile.username, name: profile.name } : profile;
+              await api("/api/account", { method: "PUT", body });
+              qc.setQueryData<Me | null>(keys.me, (old) => (old ? { ...old, user: { ...old.user, ...body } } : old));
+              setSaved({ ok: true, text: t("account.saved") });
+            } catch (err) {
+              setSaved({ ok: false, text: errText(err) });
+            }
+          }}
+        >
+          <h3 className="font-medium">{t("account.profile")}</h3>
+          <Field label={t("auth.username")}>
+            <input
+              className={inputClass}
+              required
+              minLength={2}
+              maxLength={64}
+              autoCapitalize="none"
+              spellCheck={false}
+              autoComplete="username"
+              value={profile.username}
+              onChange={(e) => setProfile({ ...profile, username: e.target.value })}
+            />
+          </Field>
+          <Field label={t("account.email")} hint={u.sso ? t("account.emailSso") : t("auth.emailHint")}>
+            <input
+              className={inputClass}
+              type="email"
+              autoComplete="email"
+              disabled={u.sso}
+              value={profile.email}
+              onChange={(e) => setProfile({ ...profile, email: e.target.value })}
+            />
+          </Field>
+          <Field label={t("account.name")}>
+            <input className={inputClass} value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} autoComplete="name" />
+          </Field>
           {saved && (
-            <p className="text-sm text-muted" role="status">
-              {saved}
+            <p className={saved.ok ? "text-sm text-ok" : "text-sm text-bad"} role={saved.ok ? "status" : "alert"}>
+              {saved.text}
             </p>
           )}
-        </div>
+          <div className="mt-auto">
+            <Button type="submit">{t("account.save")}</Button>
+          </div>
+        </form>
         <form
-          className="space-y-3"
+          className="flex flex-col gap-4"
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
@@ -125,9 +146,11 @@ export function AccountCard() {
               {pwMsg.text}
             </p>
           )}
-          <Button type="submit" disabled={busy}>
-            {hasPassword ? t("account.changePassword") : t("account.setPassword")}
-          </Button>
+          <div className="mt-auto">
+            <Button type="submit" disabled={busy}>
+              {hasPassword ? t("account.changePassword") : t("account.setPassword")}
+            </Button>
+          </div>
         </form>
       </div>
     </Card>

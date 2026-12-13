@@ -45,6 +45,20 @@ func LowerRole(a, b string) string {
 // ErrEmailTaken is returned when another account uses the email.
 var ErrEmailTaken = errors.New("another account already uses this email")
 
+// ErrUsernameTaken is returned when a username is already in use.
+var ErrUsernameTaken = errors.New("another account already uses this username")
+
+// uniqueError tells which unique column a failed write hit.
+func uniqueError(err error) error {
+	switch msg := err.Error(); {
+	case strings.Contains(msg, "users.username"):
+		return ErrUsernameTaken
+	case strings.Contains(msg, "users.email"):
+		return ErrEmailTaken
+	}
+	return err
+}
+
 // ErrLastAdmin protects the only admin from being removed or demoted.
 var ErrLastAdmin = errors.New("keep at least one admin")
 
@@ -72,12 +86,18 @@ func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 	if !ValidRole(u.Role) {
 		return u, fmt.Errorf("unknown role %q", u.Role)
 	}
+	if u.Username == "" {
+		u.Username = u.Email
+	}
+	if u.Username == "" {
+		return u, errors.New("a username is required")
+	}
 	u.CreatedAt = now()
-	res, err := s.W.ExecContext(ctx, `INSERT INTO users (email, name, password_hash, role, oidc_subject, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		u.Email, u.Name, u.PasswordHash, u.Role, nullStr(u.OIDCSubject), u.CreatedAt)
+	res, err := s.W.ExecContext(ctx, `INSERT INTO users (username, email, name, password_hash, role, oidc_subject, created_at, must_change_password) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.Username, nullStr(u.Email), u.Name, u.PasswordHash, u.Role, nullStr(u.OIDCSubject), u.CreatedAt, u.MustChangePassword)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
-			return u, ErrEmailTaken
+			return u, uniqueError(err)
 		}
 		return u, fmt.Errorf("insert user: %w", err)
 	}
@@ -87,6 +107,15 @@ func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 	return u, err
 }
 
+// UpdateProfile changes what people may edit about themselves.
+func (s *Store) UpdateProfile(ctx context.Context, id int64, username, email, name string) error {
+	_, err := s.W.ExecContext(ctx, `UPDATE users SET username = ?, email = ?, name = ? WHERE id = ?`, username, nullStr(email), name, id)
+	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
+		return uniqueError(err)
+	}
+	return err
+}
+
 // countOtherAdmins counts admins other than id.
 func countOtherAdmins(ctx context.Context, tx *sql.Tx, id int64) (int, error) {
 	var n int
@@ -94,8 +123,9 @@ func countOtherAdmins(ctx context.Context, tx *sql.Tx, id int64) (int, error) {
 	return n, err
 }
 
-// UpdateUser changes a user's name and role. Demoting the last admin fails.
-func (s *Store) UpdateUser(ctx context.Context, id int64, name, role string) error {
+// UpdateUser changes a user's username, email, name and role. Demoting the
+// last admin fails.
+func (s *Store) UpdateUser(ctx context.Context, id int64, username, email, name, role string) error {
 	if !ValidRole(role) {
 		return fmt.Errorf("unknown role %q", role)
 	}
@@ -109,8 +139,11 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, name, role string) err
 				return ErrLastAdmin
 			}
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE users SET name = ?, role = ? WHERE id = ?`, name, role, id)
+		res, err := tx.ExecContext(ctx, `UPDATE users SET username = ?, email = ?, name = ?, role = ? WHERE id = ?`, username, nullStr(email), name, role, id)
 		if err != nil {
+			if strings.Contains(err.Error(), "UNIQUE") {
+				return uniqueError(err)
+			}
 			return err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
@@ -147,10 +180,11 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 }
 
 // SetPassword replaces a user's password hash and signs out their other
-// sessions (all of them when keepSession is empty).
-func (s *Store) SetPassword(ctx context.Context, id int64, hash, keepSession string) error {
+// sessions (all of them when keepSession is empty). mustChange asks them to
+// pick their own at the next sign-in (an admin chose this one).
+func (s *Store) SetPassword(ctx context.Context, id int64, hash, keepSession string, mustChange bool) error {
 	return s.Tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?`, hash, mustChange, id); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, id, keepSession)
@@ -261,7 +295,7 @@ type APIKey struct {
 	ExpiresAt  int64  `json:"expiresAt"` // 0 = never
 }
 
-const apiKeyCols = `k.id, k.user_id, u.email, k.name, k.prefix, k.token_hash, k.role, k.created_at, k.last_used_at, k.expires_at`
+const apiKeyCols = `k.id, k.user_id, u.username, k.name, k.prefix, k.token_hash, k.role, k.created_at, k.last_used_at, k.expires_at`
 
 func scanAPIKey(row interface{ Scan(...any) error }) (APIKey, error) {
 	var k APIKey

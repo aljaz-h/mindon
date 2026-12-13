@@ -18,18 +18,65 @@ interface NavItem {
   badgeTone?: "bad" | "warn";
 }
 
-function navItems(openIncidents: number, imageUpdates: number): NavItem[] {
+interface NavSection {
+  /** Heading shown above the links; the first section has none. */
+  title?: string;
+  items: NavItem[];
+}
+
+function navSections(openIncidents: number, imageUpdates: number): NavSection[] {
   return [
-    { to: "/", label: t("nav.overview"), icon: <LayoutGrid size={19} /> },
-    { to: "/start", label: t("nav.start"), icon: <House size={19} /> },
-    { to: "/servers", label: t("nav.servers"), icon: <Server size={19} /> },
-    { to: "/containers", label: t("nav.containers"), icon: <Box size={19} /> },
-    { to: "/logs", label: t("nav.logs"), icon: <Terminal size={19} /> },
-    { to: "/monitors", label: t("nav.monitors"), icon: <Activity size={19} /> },
-    { to: "/incidents", label: t("nav.incidents"), icon: <TriangleAlert size={19} />, badge: openIncidents },
-    { to: "/status-pages", label: t("nav.statusPages"), icon: <Globe size={19} /> },
-    { to: "/updates", label: t("nav.updates"), icon: <Package size={19} />, badge: imageUpdates, badgeTone: "warn" },
+    {
+      items: [
+        { to: "/", label: t("nav.overview"), icon: <LayoutGrid size={19} /> },
+        { to: "/start", label: t("nav.start"), icon: <House size={19} /> },
+      ],
+    },
+    {
+      title: t("nav.section.infra"),
+      items: [
+        { to: "/servers", label: t("nav.servers"), icon: <Server size={19} /> },
+        { to: "/containers", label: t("nav.containers"), icon: <Box size={19} /> },
+        { to: "/logs", label: t("nav.logs"), icon: <Terminal size={19} /> },
+        { to: "/updates", label: t("nav.updates"), icon: <Package size={19} />, badge: imageUpdates, badgeTone: "warn" },
+      ],
+    },
+    {
+      title: t("nav.section.uptime"),
+      items: [
+        { to: "/monitors", label: t("nav.monitors"), icon: <Activity size={19} /> },
+        { to: "/incidents", label: t("nav.incidents"), icon: <TriangleAlert size={19} />, badge: openIncidents },
+        { to: "/status-pages", label: t("nav.statusPages"), icon: <Globe size={19} /> },
+      ],
+    },
   ];
+}
+
+/** The navigation sections, split by thin dividers. Headings show wherever
+ * labels do; the icon rail keeps only the dividers. */
+function NavSections({ sections, mode, onNavigate }: { sections: NavSection[]; mode: Mode; onNavigate?: () => void }) {
+  return (
+    <nav aria-label={t("nav.main")} className="flex flex-col">
+      {sections.map((sec, i) => (
+        <div key={sec.title ?? i} role="group" aria-label={sec.title} className={clsx("flex flex-col gap-1", i > 0 && "mt-3 border-t border-divider pt-3")}>
+          {sec.title && (
+            <p
+              aria-hidden
+              className={clsx(
+                "px-3 pb-1 text-[12px] font-medium uppercase tracking-wider text-muted",
+                mode === "icons" ? "hidden" : mode === "rail" ? "hidden lg:block" : "",
+              )}
+            >
+              {sec.title}
+            </p>
+          )}
+          {sec.items.map((it) => (
+            <NavLink key={it.to} item={it} mode={mode} onNavigate={onNavigate} />
+          ))}
+        </div>
+      ))}
+    </nav>
+  );
 }
 
 const linkClass =
@@ -106,7 +153,7 @@ export function Sidebar({ compact = false }: { compact?: boolean }) {
   const mode: Mode = compact ? "icons" : "rail";
   return (
     <aside className={clsx("sticky top-0 hidden h-screen w-[72px] shrink-0 flex-col border-r border-border bg-sidebar px-3 py-6 md:flex", !compact && "lg:w-[290px] lg:px-5")}>
-      <Link to="/" className={clsx("mb-8", compact ? "flex justify-center" : "px-2 lg:px-3")} aria-label="Mindon overview">
+      <Link to="/" className={clsx("mb-6", compact ? "flex justify-center" : "px-2 lg:px-3")} aria-label="Mindon overview">
         <span className={clsx("hidden", !compact && "lg:inline")}>
           <Logo />
         </span>
@@ -114,12 +161,10 @@ export function Sidebar({ compact = false }: { compact?: boolean }) {
           <LogoMark size={30} />
         </span>
       </Link>
-      <nav aria-label={t("nav.main")} className="flex flex-col gap-1">
-        {navItems(open, updates).map((it) => (
-          <NavLink key={it.to} item={it} mode={mode} />
-        ))}
-      </nav>
-      <div className="mt-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <NavSections sections={navSections(open, updates)} mode={mode} />
+      </div>
+      <div className="mt-3 border-t border-divider pt-3">
         <UpdateNotice mode={mode} />
         <NavLink item={{ to: "/settings", label: t("nav.settings"), icon: <Settings size={19} /> }} mode={mode} />
       </div>
@@ -157,12 +202,8 @@ export function MobileBar() {
                 <X size={20} />
               </Dialog.Close>
             </div>
-            <nav aria-label={t("nav.main")} className="flex flex-col gap-1">
-              {navItems(incidents, updates).map((it) => (
-                <NavLink key={it.to} item={it} mode="full" onNavigate={close} />
-              ))}
-            </nav>
-            <div className="mt-auto pt-6">
+            <NavSections sections={navSections(incidents, updates)} mode="full" onNavigate={close} />
+            <div className="mt-auto border-t border-divider pt-3">
               <UpdateNotice mode="full" />
               <NavLink item={{ to: "/settings", label: t("nav.settings"), icon: <Settings size={19} /> }} mode="full" onNavigate={close} />
             </div>

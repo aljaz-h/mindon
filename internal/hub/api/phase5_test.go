@@ -171,7 +171,7 @@ func TestBackupAPI(t *testing.T) {
 		t.Fatalf("bad settings: %d", code)
 	}
 	// Viewers cannot download the database.
-	h.do(t, "POST", "/api/users", map[string]string{"email": "v@example.com", "role": "viewer", "password": "viewer-pass"})
+	h.do(t, "POST", "/api/users", map[string]any{"email": "v@example.com", "role": "viewer", "password": "viewer-pass", "mustChangePassword": false})
 	v := h.as(t, "v@example.com", "viewer-pass")
 	if code, _ := v.do(t, "GET", "/api/backups/download", nil); code != http.StatusForbidden {
 		t.Fatalf("viewer download: %d", code)

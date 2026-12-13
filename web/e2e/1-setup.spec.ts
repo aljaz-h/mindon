@@ -9,6 +9,7 @@ test("first run: create admin, see the local host", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Welcome to Mindon" })).toBeVisible();
   // scripts/e2e.sh sets MINDON_SETUP_CODE; a real install prints a random one.
   await page.getByLabel("Setup code").fill("wrong-code");
+  await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Email").fill("admin@example.com");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Create admin account" }).click();
@@ -23,10 +24,10 @@ test("first run: create admin, see the local host", async ({ page }) => {
 
 test("sign out and back in", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("Email").fill("admin@example.com");
+  await page.getByLabel("Username or email").fill("admin");
   await page.getByLabel("Password").fill("wrong-password");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("alert")).toContainText("wrong email or password");
+  await expect(page.getByRole("alert")).toContainText("wrong username or password");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
@@ -34,7 +35,7 @@ test("sign out and back in", async ({ page }) => {
 
 test("server detail shows charts and the add-server dialog creates a token", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("Email").fill("admin@example.com");
+  await page.getByLabel("Username or email").fill("admin@example.com");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.locator("tbody a").first().click();

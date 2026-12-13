@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/mail"
+	"regexp"
 	"strings"
 	"time"
 
@@ -108,6 +109,25 @@ func requireSession(next http.Handler) http.Handler {
 		if _, ok := currentAPIKey(r); ok {
 			writeError(w, http.StatusForbidden, "API keys cannot do this: sign in instead")
 			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requirePasswordChosen holds back an account whose password an admin chose:
+// until its owner picks a new one, it may only read who it is, change the
+// password or sign out.
+func requirePasswordChosen(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, _ := currentUser(r)
+		// API keys are their own credential: a reset doesn't stop scripts.
+		if _, isKey := r.Context().Value(apiKeyKey).(store.APIKey); u.MustChangePassword && !isKey {
+			switch r.URL.Path {
+			case "/api/auth/me", "/api/auth/logout", "/api/account/password":
+			default:
+				writeError(w, http.StatusForbidden, "choose a new password first")
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -221,6 +241,9 @@ func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 type credentials struct {
+	// Login is a username or an email; Email is accepted for older clients.
+	Login     string `json:"login,omitempty"`
+	Username  string `json:"username,omitempty"`
 	Email     string `json:"email"`
 	Name      string `json:"name,omitempty"`
 	Password  string `json:"password"`
@@ -228,6 +251,26 @@ type credentials struct {
 }
 
 const minPasswordLen = 8
+
+var usernameRe = regexp.MustCompile(`^[\p{L}\p{N}._@+-]{2,64}$`)
+
+// cleanIdentity checks a username and an optional email. With no username,
+// the email is used as one.
+func cleanIdentity(username, email string) (string, string, error) {
+	username, email = strings.TrimSpace(username), strings.TrimSpace(email)
+	if email != "" {
+		if a, err := mail.ParseAddress(email); err != nil || a.Address != email {
+			return "", "", errors.New("enter a valid email address, or leave it empty")
+		}
+	}
+	if username == "" {
+		username = email
+	}
+	if !usernameRe.MatchString(username) {
+		return "", "", errors.New("choose a username of 2–64 letters, digits or . _ - @ + (no spaces)")
+	}
+	return username, email, nil
+}
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	var in credentials
@@ -247,9 +290,9 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	in.Email = strings.TrimSpace(in.Email)
-	if _, err := mail.ParseAddress(in.Email); err != nil {
-		writeError(w, http.StatusBadRequest, "enter a valid email address")
+	username, email, err := cleanIdentity(in.Username, in.Email)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if len(in.Password) < minPasswordLen {
@@ -261,7 +304,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not hash password")
 		return
 	}
-	u, err := s.Store.CreateFirstAdmin(r.Context(), in.Email, strings.TrimSpace(in.Name), hash)
+	u, err := s.Store.CreateFirstAdmin(r.Context(), username, email, truncate(strings.TrimSpace(in.Name), 80), hash)
 	if errors.Is(err, store.ErrSetupDone) {
 		writeError(w, http.StatusConflict, "an admin account already exists: sign in instead")
 		return
@@ -286,20 +329,24 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := clientIP(r)
-	acct := "acct:" + strings.ToLower(strings.TrimSpace(in.Email))
+	login := strings.TrimSpace(in.Login)
+	if login == "" {
+		login = strings.TrimSpace(in.Email)
+	}
+	acct := "acct:" + strings.ToLower(login)
 	if !s.loginLimit.Allow(key) || !s.accountLimit.Allow(acct) {
 		w.Header().Set("Retry-After", "300")
 		writeError(w, http.StatusTooManyRequests, "too many sign-in attempts: wait a few minutes")
 		return
 	}
-	u, err := s.Store.UserByEmail(r.Context(), strings.TrimSpace(in.Email))
-	if err != nil {
+	u, err := s.Store.UserByLogin(r.Context(), login)
+	if err != nil || login == "" {
 		auth.CheckDummy(in.Password)
-		writeError(w, http.StatusUnauthorized, "wrong email or password")
+		writeError(w, http.StatusUnauthorized, "wrong username or password")
 		return
 	}
 	if ok, _ := auth.CheckPassword(u.PasswordHash, in.Password); !ok {
-		writeError(w, http.StatusUnauthorized, "wrong email or password")
+		writeError(w, http.StatusUnauthorized, "wrong username or password")
 		return
 	}
 	if u.TOTPEnabled {

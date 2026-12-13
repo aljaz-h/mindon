@@ -28,7 +28,7 @@ export function IncidentsPage({ tab }: { tab: IncidentsTab }) {
   return (
     <>
       <PageHeader title="Incidents" subtitle="Related alerts grouped into one timeline, with the likely cause." />
-      <div role="tablist" aria-label="Incidents sections" className="mb-6 flex gap-1 border-b border-divider">
+      <div role="tablist" aria-label="Incidents sections" className="tab-strip mb-6">
         {tabs.map((t) => (
           <button
             key={t.key}
@@ -37,7 +37,7 @@ export function IncidentsPage({ tab }: { tab: IncidentsTab }) {
             aria-selected={tab === t.key}
             onClick={() => navigate({ to: "/incidents", search: t.key === "incidents" ? {} : { tab: t.key } })}
             className={clsx(
-              "-mb-px border-b-2 px-4 py-2.5 text-[15px]",
+              "shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-[15px]",
               tab === t.key ? "border-accent font-medium text-text" : "border-transparent text-muted hover:text-text",
             )}
           >

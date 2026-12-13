@@ -19,7 +19,7 @@ function totp(secret: string, step: number) {
 
 async function signIn(page: Page, email: string, password: string) {
   await page.goto("/");
-  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Username or email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
 }
@@ -31,16 +31,26 @@ test("admin adds a user who turns on two-factor sign-in", async ({ page, browser
   await page.goto("/settings?tab=users");
   await page.getByRole("button", { name: "Add user" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Email").fill("viewer@example.com");
-  await dialog.getByLabel("Name").fill("Viewer");
+  // A username is enough: email is optional.
+  await dialog.getByLabel("Username").fill("viewer");
+  await dialog.getByLabel("Name", { exact: true }).fill("Viewer");
   await dialog.getByLabel("Role").selectOption("viewer");
-  await dialog.getByLabel("Initial password").fill("viewer-password");
+  await dialog.getByLabel("Initial password").fill("temporary-pass");
+  await expect(dialog.getByLabel(/choose their own password/)).toBeChecked();
   await dialog.getByRole("button", { name: "Add user" }).click();
-  await expect(page.getByText("viewer@example.com · never signed in")).toBeVisible();
+  await expect(page.getByText("viewer · never signed in")).toBeVisible();
+  await expect(page.getByText("temporary password")).toBeVisible();
 
-  // The new user signs in, sees no admin tabs, and enrols an authenticator.
+  // The new user signs in and must choose their own password first.
   const other = await (await browser.newContext()).newPage();
-  await signIn(other, "viewer@example.com", "viewer-password");
+  await signIn(other, "viewer", "temporary-pass");
+  await expect(other.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
+  await other.getByLabel("Temporary password").fill("temporary-pass");
+  await other.getByLabel(/^New password/).fill("viewer-password");
+  await other.getByLabel("Repeat new password").fill("viewer-password");
+  await other.getByRole("button", { name: "Save and continue" }).click();
+
+  // Then sees no admin tabs, and enrols an authenticator.
   await expect(other.getByRole("heading", { name: "Overview" })).toBeVisible();
   await other.goto("/settings");
   await expect(other.getByRole("tab", { name: "Users" })).toHaveCount(0);
@@ -56,7 +66,7 @@ test("admin adds a user who turns on two-factor sign-in", async ({ page, browser
 
   // Signing in again asks for a code; a used step is refused.
   await other.getByRole("button", { name: "Sign out" }).click();
-  await signIn(other, "viewer@example.com", "viewer-password");
+  await signIn(other, "viewer", "viewer-password");
   await expect(other.getByRole("heading", { name: "Two-factor sign-in" })).toBeVisible();
   await other.getByLabel("Code").fill(totp(secret, step - 1));
   await other.getByRole("button", { name: "Verify" }).click();

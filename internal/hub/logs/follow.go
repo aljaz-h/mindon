@@ -21,7 +21,16 @@ type follower struct {
 	mu    sync.Mutex
 	store bool
 	rules []*rule
-	last  int64 // newest line seen, to resume without duplicates
+	// Resuming without duplicates or gaps: last is the newest line time seen
+	// and atLast how many lines had exactly that time (bursts share a
+	// millisecond). A new stream starts at last, drops what came before it
+	// and skips atLast lines at last; once past that it keeps every line,
+	// including stderr lines that arrive slightly out of order.
+	last     int64
+	atLast   int
+	resume   int64
+	skip     int
+	caughtUp bool
 }
 
 func (f *follower) config() (bool, []*rule) {
@@ -123,10 +132,15 @@ func (s *Service) Following() int {
 // follow keeps a stream open, resuming after the last line it saw whenever
 // the stream ends (container restarted, agent reconnected).
 func (s *Service) follow(ctx context.Context, f *follower) {
+	f.mu.Lock()
+	// After a hub restart the count at the newest stored time is unknown, so
+	// start just after it.
 	f.last = s.ls.Last(ctx, f.containerID, time.Now())
+	f.atLast = 0
+	f.mu.Unlock()
 	backoff := 2 * time.Second
 	for ctx.Err() == nil {
-		since := f.last + 1
+		since := f.startStream()
 		if min := time.Now().Add(-firstSince).UnixMilli(); since < min {
 			since = min
 		}
@@ -177,13 +191,9 @@ func (s *Service) onChunk(ctx context.Context, f *follower, c protocol.LogsChunk
 		out = make([]logstore.Line, 0, len(c.Lines))
 	}
 	f.mu.Lock()
-	last := f.last
+	lines := f.fresh(c.Lines)
 	f.mu.Unlock()
-	for _, l := range c.Lines {
-		if l.TS <= last {
-			continue // already seen before a reconnect
-		}
-		last = l.TS
+	for _, l := range lines {
 		if keep {
 			out = append(out, logstore.Line{ContainerID: f.containerID, TS: l.TS, Stream: l.Stream, Level: l.Level, Msg: l.Msg})
 		}
@@ -191,10 +201,44 @@ func (s *Service) onChunk(ctx context.Context, f *follower, c protocol.LogsChunk
 			r.observe(ctx, s, f, l)
 		}
 	}
-	f.mu.Lock()
-	f.last = last
-	f.mu.Unlock()
 	if len(out) > 0 {
 		s.enqueue(out)
 	}
+}
+
+// startStream prepares for a new log stream and returns where it starts.
+func (f *follower) startStream() int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resume, f.skip, f.caughtUp = f.last, f.atLast, false
+	if f.atLast == 0 {
+		return f.last + 1
+	}
+	return f.last
+}
+
+// fresh drops the lines a new stream repeats from before a reconnect and
+// records the newest time seen. Callers hold f.mu.
+func (f *follower) fresh(lines []protocol.LogLine) []protocol.LogLine {
+	out := lines[:0:0]
+	for _, l := range lines {
+		if !f.caughtUp {
+			if l.TS < f.resume {
+				continue
+			}
+			if l.TS == f.resume && f.skip > 0 {
+				f.skip--
+				continue
+			}
+			f.caughtUp = true
+		}
+		switch {
+		case l.TS > f.last:
+			f.last, f.atLast = l.TS, 1
+		case l.TS == f.last:
+			f.atLast++
+		}
+		out = append(out, l)
+	}
+	return out
 }

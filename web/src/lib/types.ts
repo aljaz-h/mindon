@@ -2,6 +2,8 @@ export type Role = "admin" | "editor" | "viewer";
 
 export interface User {
   id: number;
+  username: string;
+  /** Optional; empty when the account has none. */
   email: string;
   name: string;
   role: Role;
@@ -10,6 +12,8 @@ export interface User {
   sso: boolean;
   hasPassword: boolean;
   lastLoginAt: number;
+  /** Set on a password someone else chose: the app asks for a new one before anything else. */
+  mustChangePassword: boolean;
 }
 
 export interface Me {

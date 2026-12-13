@@ -207,7 +207,7 @@ func (d *Demo) seed(ctx context.Context, ps []*profile) error {
 		if err != nil {
 			return err
 		}
-		if _, err := d.st.CreateFirstAdmin(ctx, AdminEmail, "Demo", hash); err != nil {
+		if _, err := d.st.CreateFirstAdmin(ctx, AdminEmail, AdminEmail, "Demo", hash); err != nil {
 			return err
 		}
 	}
@@ -328,7 +328,10 @@ func (p *profile) containerSample(t time.Time, updated func(system, name string)
 		st := protocol.ContainerStat{
 			DockerID: fmt.Sprintf("%x", fnv64(p.id+c.name)), Name: c.name, Image: c.image, State: c.state,
 			RestartCount: c.restarts, Created: time.Now().Add(-40 * 24 * time.Hour).Unix(),
-			Labels: map[string]string{"com.docker.compose.project": p.name}, ImageRef: c.image,
+			Labels: map[string]string{}, ImageRef: c.image,
+		}
+		if project := demoStacks[c.name]; project != "" {
+			st.Labels["com.docker.compose.project"] = project
 		}
 		st.ImageID, st.RepoDigests, st.ImageVersion = imageFields(c.image, updated != nil && updated(p.id, c.name))
 		for k, v := range c.labels {
@@ -505,4 +508,19 @@ func (d *Demo) SimulateConnect(ctx context.Context, systemID string) error {
 	}
 	d.startAgent(p)
 	return nil
+}
+
+// demoStacks puts the fake containers in compose projects the way a real
+// homelab would, so the Containers and Updates pages show their grouping.
+// Containers not listed run on their own.
+var demoStacks = map[string]string{
+	"immich-server": "immich", "immich-ml": "immich", "postgres": "immich", "redis": "immich",
+	"nextcloud": "nextcloud", "api": "api",
+	"homeassistant": "home", "mosquitto": "home", "zigbee2mqtt": "home",
+	"vaultwarden": "vaultwarden", "vaultwarden-backup": "vaultwarden",
+	"jellyfin": "media", "jellyseerr": "media", "sonarr": "arr", "radarr": "arr", "prowlarr": "arr",
+	"bazarr": "arr", "recyclarr": "arr", "qbittorrent": "arr",
+	"traefik": "proxy", "umami": "umami", "umami-db": "umami", "blog": "blog",
+	"ollama": "ai", "open-webui": "ai", "comfyui": "ai", "whisper": "ai",
+	"esphome": "home", "node-red": "home", "frigate": "nvr",
 }

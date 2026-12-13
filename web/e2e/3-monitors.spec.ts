@@ -6,7 +6,7 @@ test.describe.configure({ mode: "serial" });
 
 async function signIn(page: Page) {
   await page.goto("/");
-  await page.getByLabel("Email").fill("admin@example.com");
+  await page.getByLabel("Username or email").fill("admin@example.com");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();

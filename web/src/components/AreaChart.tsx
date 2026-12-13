@@ -19,16 +19,20 @@ function hexAlpha(hex: string, a: number) {
 
 /** A filled time-series line in the Mindon style: faint grid, no axes. */
 export function AreaChart({ ts, values, color, range = "auto", height = 150, label, onHover }: AreaChartProps) {
+  const box = useRef<HTMLDivElement>(null);
   const el = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
   const hover = useRef(onHover);
   hover.current = onHover;
+  const data = useRef<uPlot.AlignedData>([[], []]);
+  data.current = [ts.map((t) => t / 1000), values as number[]];
 
   useEffect(() => {
+    const outer = box.current;
     const node = el.current;
-    if (!node) return;
+    if (!outer || !node) return;
     const opts: uPlot.Options = {
-      width: node.clientWidth || 400,
+      width: outer.clientWidth || 400,
       height,
       padding: [6, 0, 0, 0],
       legend: { show: false },
@@ -79,15 +83,44 @@ export function AreaChart({ ts, values, color, range = "auto", height = 150, lab
         ],
       },
     };
-    const u = new uPlot(opts, [[], []], node);
+    // Built with the current data, so a rebuild (colour, range) never blanks the chart.
+    const u = new uPlot(opts, data.current, node);
     plot.current = u;
+
+    // The canvas sits in an absolutely placed layer, so it never props the
+    // layout open: the box follows its column and the chart follows the box,
+    // at most once per frame.
+    let frame = 0;
     const ro = new ResizeObserver(() => {
-      if (node.clientWidth > 0) u.setSize({ width: node.clientWidth, height });
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const w = outer.clientWidth;
+        if (w > 0 && w !== u.width) u.setSize({ width: w, height });
+      });
     });
-    ro.observe(node);
+    ro.observe(outer);
+
     const leave = () => hover.current?.(null);
     node.addEventListener("mouseleave", leave);
+
+    // Touch: a finger dragged along the chart reads it like a mouse would.
+    // Listeners are passive, so vertical swipes still scroll the page.
+    const touch = (e: TouchEvent) => {
+      const p = e.touches[0];
+      if (!p) return;
+      const r = u.over.getBoundingClientRect();
+      u.setCursor({ left: Math.min(Math.max(p.clientX - r.left, 0), r.width), top: r.height / 2 });
+    };
+    const touchEnd = () => {
+      u.setCursor({ left: -10, top: -10 });
+      hover.current?.(null);
+    };
+    u.over.addEventListener("touchstart", touch, { passive: true });
+    u.over.addEventListener("touchmove", touch, { passive: true });
+    u.over.addEventListener("touchend", touchEnd);
+    u.over.addEventListener("touchcancel", touchEnd);
     return () => {
+      cancelAnimationFrame(frame);
       ro.disconnect();
       node.removeEventListener("mouseleave", leave);
       u.destroy();
@@ -98,8 +131,12 @@ export function AreaChart({ ts, values, color, range = "auto", height = 150, lab
   }, [color, height, label, JSON.stringify(range)]);
 
   useEffect(() => {
-    plot.current?.setData([ts.map((t) => t / 1000), values as number[]]);
-  }, [ts, values, color, height, label]);
+    plot.current?.setData(data.current);
+  }, [ts, values]);
 
-  return <div ref={el} role="img" aria-label={label} className="w-full" style={{ height }} />;
+  return (
+    <div ref={box} role="img" aria-label={label} className="relative w-full min-w-0 overflow-hidden" style={{ height }}>
+      <div ref={el} className="absolute inset-0 touch-pan-y" />
+    </div>
+  );
 }

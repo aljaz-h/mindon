@@ -10,7 +10,8 @@ import (
 // User is an account that can sign in.
 type User struct {
 	ID           int64  `json:"id"`
-	Email        string `json:"email"`
+	Username     string `json:"username"` // what they sign in with
+	Email        string `json:"email"`    // optional`
 	Name         string `json:"name"`
 	Role         string `json:"role"`
 	PasswordHash string `json:"-"`
@@ -22,6 +23,9 @@ type User struct {
 	SSO          bool   `json:"sso"` // linked to the single sign-on provider
 	HasPassword  bool   `json:"hasPassword"`
 	LastLoginAt  int64  `json:"lastLoginAt"`
+	// MustChangePassword is set when an admin chose the password: the
+	// account can do nothing else until its owner picks a new one.
+	MustChangePassword bool `json:"mustChangePassword"`
 }
 
 // Session is a signed-in browser.
@@ -45,8 +49,8 @@ var ErrSetupDone = errors.New("setup already completed")
 // CreateFirstAdmin creates the admin account, but only when no user exists.
 // The check and insert run in one transaction so two racing requests cannot
 // both create an admin.
-func (s *Store) CreateFirstAdmin(ctx context.Context, email, name, hash string) (User, error) {
-	u := User{Email: email, Name: name, Role: "admin", PasswordHash: hash, CreatedAt: now()}
+func (s *Store) CreateFirstAdmin(ctx context.Context, username, email, name, hash string) (User, error) {
+	u := User{Username: username, Email: email, Name: name, Role: "admin", PasswordHash: hash, CreatedAt: now(), HasPassword: hash != ""}
 	err := s.Tx(ctx, func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM users`).Scan(&n); err != nil {
@@ -55,8 +59,8 @@ func (s *Store) CreateFirstAdmin(ctx context.Context, email, name, hash string) 
 		if n > 0 {
 			return ErrSetupDone
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO users (email, name, password_hash, role, created_at) VALUES (?, ?, ?, 'admin', ?)`,
-			u.Email, u.Name, u.PasswordHash, u.CreatedAt)
+		res, err := tx.ExecContext(ctx, `INSERT INTO users (username, email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'admin', ?)`,
+			u.Username, nullStr(u.Email), u.Name, u.PasswordHash, u.CreatedAt)
 		if err != nil {
 			return fmt.Errorf("insert user: %w", err)
 		}
@@ -66,11 +70,11 @@ func (s *Store) CreateFirstAdmin(ctx context.Context, email, name, hash string) 
 	return u, err
 }
 
-const userCols = `id, email, name, role, password_hash, created_at, totp_enabled, coalesce(totp_secret, ''), totp_last_step, coalesce(oidc_subject, ''), last_login_at`
+const userCols = `id, username, coalesce(email, ''), name, role, password_hash, created_at, totp_enabled, coalesce(totp_secret, ''), totp_last_step, coalesce(oidc_subject, ''), last_login_at, must_change_password`
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.CreatedAt, &u.TOTPEnabled, &u.TOTPSecret, &u.TOTPLastStep, &u.OIDCSubject, &u.LastLoginAt)
+	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.CreatedAt, &u.TOTPEnabled, &u.TOTPSecret, &u.TOTPLastStep, &u.OIDCSubject, &u.LastLoginAt, &u.MustChangePassword)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -82,6 +86,17 @@ func scanUser(row interface{ Scan(...any) error }) (User, error) {
 // UserByEmail finds a user by email (case-insensitive).
 func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
 	return scanUser(s.R.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE email = ?`, email))
+}
+
+// UserByLogin finds the user signing in with a username or an email
+// (case-insensitive). A username wins over another account's email.
+func (s *Store) UserByLogin(ctx context.Context, login string) (User, error) {
+	return scanUser(s.R.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE username = ? OR email = ? ORDER BY username = ? DESC LIMIT 1`, login, login, login))
+}
+
+// Label names a user in audit entries, notes and authenticator apps.
+func (u User) Label() string {
+	return u.Username
 }
 
 // UserByID finds a user by id.

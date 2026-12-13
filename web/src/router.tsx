@@ -9,7 +9,7 @@ import { LogoMark } from "./components/Logo";
 import { MobileBar, Sidebar } from "./components/Sidebar";
 import { ErrorBox } from "./components/ui";
 import { live } from "./lib/live";
-import { LoginPage, SetupPage } from "./pages/Auth";
+import { ChangePasswordPage, LoginPage, SetupPage } from "./pages/Auth";
 import { ContainersPage } from "./pages/Containers";
 import { IncidentDetailPage } from "./pages/IncidentDetail";
 import { IncidentsPage } from "./pages/Incidents";
@@ -92,6 +92,7 @@ function AppRoot() {
   if (!setup.data || me.isLoading) return <Splash />;
   if (setup.data.needsSetup) return <SetupPage codeRequired={!!setup.data.setupCodeRequired} />;
   if (!me.data) return <LoginPage status={setup.data} />;
+  if (me.data.user.mustChangePassword) return <ChangePasswordPage />;
   return <Shell />;
 }
 

@@ -183,6 +183,21 @@ Agent variables: `HUB_URL`, `TOKEN` (first start only), `KEY_FILE` (default `/va
 
 Log storage (retention, default 7 days, and a daily size cap, default 500 MB) is set in **Settings → Log storage**; stored logs live in `/data/logs/YYYY-MM-DD.db`.
 
+Prefer a file? Copy [`deploy/.env.example`](deploy/.env.example) to `.env` next to your `docker-compose.yml`, uncomment what you need and add `env_file: .env` to the service. Nothing in it is required: the hub generates its own secret key.
+
+### Users, passwords and two-factor sign-in
+
+Settings → Users (admins): add people with a username, an optional email, a role (**viewer** reads, **editor** also manages monitors, rules, status pages and incidents, **admin** does everything) and a starting password. Unless you untick it, that password is temporary and they choose their own at the first sign-in. **Set password** gives someone a new one.
+
+Two-factor sign-in (Settings → Account → Turn on) is standard TOTP: Mindon makes the secret, shows it as a QR code to scan with any authenticator app (Aegis, 2FAS, 1Password, Google Authenticator…), and asks for one code to confirm. You don't create or paste any key yourself. You get 10 one-time recovery codes; the secret is stored encrypted with the hub key.
+
+Locked out, or lost your phone? On the server:
+
+```sh
+docker exec mindon mindon reset-password admin               # prints a temporary password
+docker exec mindon mindon reset-password --disable-2fa admin # also turns off 2FA
+```
+
 ### Monitors, notifications and status pages
 
 - **Down means "N failed checks in a row"** (Retries, default 3). While confirming, checks run every Retry interval (default 20 s), so a site that goes down is reported within interval + (retries − 1) × retry interval, never later than interval × retries. You get one message when it goes down and one when it's back, with how long it was down.

@@ -66,6 +66,7 @@ function useAuthSubmit(path: string) {
 export function SetupPage({ codeRequired }: { codeRequired: boolean }) {
   const { error, busy, submit } = useAuthSubmit("/api/setup");
   const [setupCode, setSetupCode] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -75,7 +76,8 @@ export function SetupPage({ codeRequired }: { codeRequired: boolean }) {
         className="space-y-5"
         onSubmit={(e) => {
           e.preventDefault();
-          submit(codeRequired ? { setupCode, email, name, password } : { email, name, password });
+          const body = { username, email, name, password };
+          submit(codeRequired ? { ...body, setupCode } : body);
         }}
       >
         {codeRequired && (
@@ -99,8 +101,26 @@ export function SetupPage({ codeRequired }: { codeRequired: boolean }) {
           <input className={input} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada" />
         </label>
         <label className="block">
-          <span className="mb-2 block text-[15px]">{t("auth.email")}</span>
-          <input className={input} type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <span className="mb-2 block text-[15px]">{t("auth.username")}</span>
+          <input
+            className={input}
+            required
+            minLength={2}
+            maxLength={64}
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder="admin"
+          />
+        </label>
+        <label className="block">
+          <span className="mb-2 block text-[15px]">
+            {t("auth.email")} <span className="text-muted">{t("auth.optional")}</span>
+          </span>
+          <input className={input} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <span className="mt-1.5 block text-sm text-muted">{t("auth.emailHint")}</span>
         </label>
         <label className="block">
           <span className="mb-2 block text-[15px]">{t("auth.password")}</span>
@@ -130,7 +150,7 @@ function takeSsoError(): string {
 export function LoginPage({ status }: { status: SetupStatus }) {
   const demo = status.demo;
   const { error, busy, submit } = useAuthSubmit("/api/auth/login");
-  const [email, setEmail] = useState(demo ? "demo@mindon.local" : "");
+  const [login, setLogin] = useState(demo ? "demo@mindon.local" : "");
   const [password, setPassword] = useState(demo ? "mindon-demo" : "");
   const [ticket, setTicket] = useState("");
   const [ssoError] = useState(takeSsoError);
@@ -165,13 +185,21 @@ export function LoginPage({ status }: { status: SetupStatus }) {
           className={status.sso ? "mt-5 space-y-5" : "space-y-5"}
           onSubmit={async (e) => {
             e.preventDefault();
-            const res = await submit({ email, password });
+            const res = await submit({ login, password });
             if (res && "totpRequired" in res) setTicket(res.ticket);
           }}
         >
           <label className="block">
-            <span className="mb-2 block text-[15px]">{t("auth.email")}</span>
-            <input className={input} type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <span className="mb-2 block text-[15px]">{t("auth.login")}</span>
+            <input
+              className={input}
+              required
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={login}
+              onChange={(e) => setLogin(e.target.value)}
+            />
           </label>
           <label className="block">
             <span className="mb-2 block text-[15px]">{t("auth.password")}</span>
@@ -221,6 +249,70 @@ function TotpStep({ ticket, onBack }: { ticket: string; onBack: () => void }) {
         </Button>
         <button type="button" className="w-full text-center text-sm text-link hover:underline" onClick={onBack}>
           {t("auth.back")}
+        </button>
+      </form>
+    </Shell>
+  );
+}
+
+/** Shown instead of the app while the account still has a password someone else chose. */
+export function ChangePasswordPage() {
+  const qc = useQueryClient();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Shell title={t("auth.newPasswordTitle")} subtitle={t("auth.newPasswordSubtitle")}>
+      <form
+        className="space-y-5"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (next !== again) {
+            setError(t("auth.passwordMismatch"));
+            return;
+          }
+          setError("");
+          setBusy(true);
+          try {
+            await api("/api/account/password", { method: "PUT", body: { current, new: next } });
+            qc.setQueryData<Me | null>(keys.me, (old) => (old ? { ...old, user: { ...old.user, hasPassword: true, mustChangePassword: false } } : old));
+            await qc.invalidateQueries();
+          } catch (err) {
+            setError(err instanceof Error ? err.message : t("auth.failed"));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label className="block">
+          <span className="mb-2 block text-[15px]">{t("auth.currentPassword")}</span>
+          <input className={input} type="password" required autoFocus autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+        </label>
+        <label className="block">
+          <span className="mb-2 block text-[15px]">{t("auth.newPassword")}</span>
+          <input className={input} type="password" required minLength={8} autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
+          <span className="mt-1.5 block text-sm text-muted">{t("auth.passwordHint")}</span>
+        </label>
+        <label className="block">
+          <span className="mb-2 block text-[15px]">{t("auth.confirmPassword")}</span>
+          <input className={input} type="password" required minLength={8} autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
+        </label>
+        <ErrorText error={error} />
+        <Button type="submit" variant="primary" className="h-12 w-full text-[16px]" disabled={busy}>
+          {busy ? t("auth.saving") : t("auth.savePassword")}
+        </Button>
+        <button
+          type="button"
+          className="w-full text-center text-sm text-link hover:underline"
+          onClick={async () => {
+            await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+            qc.clear();
+            location.href = "/";
+          }}
+        >
+          {t("auth.signOut")}
         </button>
       </form>
     </Shell>

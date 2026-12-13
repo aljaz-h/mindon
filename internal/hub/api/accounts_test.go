@@ -56,7 +56,7 @@ func (h *testHub) bearer(t *testing.T, key, method, path string, body any) (int,
 func TestUsersAndRoles(t *testing.T) {
 	h := newTestHub(t)
 	h.setup(t)
-	code, out := h.do(t, "POST", "/api/users", map[string]string{"email": "viewer@example.com", "role": "viewer", "password": "viewer-pass"})
+	code, out := h.do(t, "POST", "/api/users", map[string]any{"email": "viewer@example.com", "role": "viewer", "password": "viewer-pass", "mustChangePassword": false})
 	if code != http.StatusCreated {
 		t.Fatalf("create viewer: %d %v", code, out)
 	}
@@ -96,7 +96,7 @@ func TestUsersAndRoles(t *testing.T) {
 	}
 
 	// Password reset signs the user out everywhere.
-	if code, _ := h.do(t, "POST", fmt.Sprintf("/api/users/%d/reset", vid), map[string]any{"password": "brand-new-pass"}); code != http.StatusNoContent {
+	if code, _ := h.do(t, "POST", fmt.Sprintf("/api/users/%d/reset", vid), map[string]any{"password": "brand-new-pass", "mustChangePassword": false}); code != http.StatusNoContent {
 		t.Fatalf("reset: %d", code)
 	}
 	if code, _ := v.do(t, "GET", "/api/monitors", nil); code != http.StatusUnauthorized {
@@ -120,6 +120,67 @@ func TestUsersAndRoles(t *testing.T) {
 	}
 	if code, _ := v.do(t, "GET", "/api/auth/me", nil); code != http.StatusUnauthorized {
 		t.Fatalf("deleted user still signed in: %d", code)
+	}
+}
+
+// An admin creates "anna" with no email and a password she must replace;
+// she signs in with her username and can do nothing else until she does.
+func TestUsernameAndFirstPassword(t *testing.T) {
+	h := newTestHub(t)
+	h.setup(t)
+	code, out := h.do(t, "POST", "/api/users", map[string]any{"username": "anna", "role": "editor", "password": "given-pass-1"})
+	if code != http.StatusCreated || out["mustChangePassword"] != true || out["email"] != "" {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	id := int64(out["id"].(float64))
+	if code, _ := h.do(t, "POST", "/api/users", map[string]any{"username": "ANNA", "role": "viewer", "password": "given-pass-1"}); code != http.StatusConflict {
+		t.Fatalf("duplicate username: %d", code)
+	}
+	if code, _ := h.do(t, "POST", "/api/users", map[string]any{"username": "has space", "role": "viewer", "password": "given-pass-1"}); code != http.StatusBadRequest {
+		t.Fatalf("bad username: %d", code)
+	}
+	// Two accounts without email may coexist.
+	if code, out := h.do(t, "POST", "/api/users", map[string]any{"username": "ben", "role": "viewer", "password": "given-pass-2"}); code != http.StatusCreated {
+		t.Fatalf("second user without email: %d %v", code, out)
+	}
+
+	a := &testHub{Server: h.Server, client: newClient()}
+	code, out = a.do(t, "POST", "/api/auth/login", map[string]any{"login": "Anna", "password": "given-pass-1"})
+	if code != 200 {
+		t.Fatalf("login by username: %d %v", code, out)
+	}
+	a.csrf = out["csrf"].(string)
+	if code, _ := a.do(t, "GET", "/api/monitors", nil); code != http.StatusForbidden {
+		t.Fatalf("must-change account read monitors: %d", code)
+	}
+	if code, _ := a.do(t, "PUT", "/api/account/password", map[string]string{"current": "given-pass-1", "new": "given-pass-1"}); code != http.StatusBadRequest {
+		t.Fatalf("kept the given password: %d", code)
+	}
+	if code, _ := a.do(t, "PUT", "/api/account/password", map[string]string{"current": "given-pass-1", "new": "annas-own-pass"}); code != http.StatusNoContent {
+		t.Fatalf("choose password: %d", code)
+	}
+	if code, _ := a.do(t, "GET", "/api/monitors", nil); code != 200 {
+		t.Fatalf("after choosing a password: %d", code)
+	}
+
+	// The admin sets a new password (she forgot hers): she must choose again.
+	if code, _ := h.do(t, "POST", fmt.Sprintf("/api/users/%d/reset", id), map[string]any{"password": "temporary-9"}); code != http.StatusNoContent {
+		t.Fatalf("admin sets password: %d", code)
+	}
+	a = &testHub{Server: h.Server, client: newClient()}
+	if code, out := a.do(t, "POST", "/api/auth/login", map[string]any{"login": "anna", "password": "temporary-9"}); code != 200 || out["user"].(map[string]any)["mustChangePassword"] != true {
+		t.Fatalf("login after reset: %d %v", code, out)
+	}
+
+	// Email is optional, but valid when given, and signs in too.
+	if code, _ := h.do(t, "PUT", fmt.Sprintf("/api/users/%d", id), map[string]any{"role": "editor", "email": "not-an-email"}); code != http.StatusBadRequest {
+		t.Fatalf("bad email: %d", code)
+	}
+	if code, _ := h.do(t, "PUT", fmt.Sprintf("/api/users/%d", id), map[string]any{"role": "editor", "email": "anna@example.com"}); code != http.StatusNoContent {
+		t.Fatalf("set email: %d", code)
+	}
+	if code, _ := (&testHub{Server: h.Server, client: newClient()}).do(t, "POST", "/api/auth/login", map[string]any{"login": "anna@example.com", "password": "temporary-9"}); code != 200 {
+		t.Fatalf("login by email: %d", code)
 	}
 }
 
@@ -169,7 +230,7 @@ func TestAPIKeys(t *testing.T) {
 	}
 
 	// A viewer cannot create an editor key.
-	h.do(t, "POST", "/api/users", map[string]string{"email": "v@example.com", "role": "viewer", "password": "viewer-pass"})
+	h.do(t, "POST", "/api/users", map[string]any{"email": "v@example.com", "role": "viewer", "password": "viewer-pass", "mustChangePassword": false})
 	v := h.as(t, "v@example.com", "viewer-pass")
 	if code, _ := v.do(t, "POST", "/api/api-keys", map[string]any{"name": "x", "role": "editor"}); code != http.StatusForbidden {
 		t.Fatalf("viewer made editor key: %d", code)
@@ -309,7 +370,7 @@ func TestSingleSignOn(t *testing.T) {
 	}
 
 	// An admin adds the person; the verified email links the identity.
-	h.do(t, "POST", "/api/users", map[string]string{"email": "sso@example.com", "role": "editor", "password": "local-pass"})
+	h.do(t, "POST", "/api/users", map[string]any{"email": "sso@example.com", "role": "editor", "password": "local-pass", "mustChangePassword": false})
 	c, final = ssoLogin(t, h)
 	if strings.Contains(final, "sso_error") {
 		t.Fatalf("linked login failed: %s", final)
@@ -356,4 +417,9 @@ func TestSingleSignOnSignup(t *testing.T) {
 	if !strings.Contains(r2.Request.URL.String(), "sso_error") {
 		t.Fatalf("forged callback: %s", r2.Request.URL)
 	}
+}
+
+func newClient() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar, Timeout: 10 * time.Second}
 }

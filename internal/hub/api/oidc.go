@@ -352,7 +352,7 @@ func (s *Server) oidcUser(ctx context.Context, c idClaims) (store.User, error) {
 	if n, _ := s.Store.CountUsers(ctx); n == 0 {
 		return store.User{}, errors.New("create the first admin account with a password first")
 	}
-	u, err := s.Store.CreateUser(ctx, store.User{Email: c.Email, Name: truncate(c.Name, 80), Role: role, OIDCSubject: sub})
+	u, err := s.Store.CreateUser(ctx, store.User{Username: c.Email, Email: c.Email, Name: truncate(c.Name, 80), Role: role, OIDCSubject: sub})
 	if err != nil {
 		return store.User{}, errors.New("could not create your account")
 	}

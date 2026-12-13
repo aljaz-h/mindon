@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { CircleCheck, PackageCheck, RefreshCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { actionsBlocked } from "../components/ContainerActions";
 import { canEdit, canManage, useMe } from "../components/auth";
 import { ConfirmDialog } from "../components/Modal";
@@ -12,7 +12,8 @@ import { api } from "../lib/api";
 import { timeAgo } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { keys, useContainer, useContainers, useImageUpdates, useOverview } from "../lib/queries";
-import type { ActionResult, ImageUpdate } from "../lib/types";
+import { groupStacks } from "../lib/stacks";
+import type { ActionResult, ImageUpdate, LiveContainer } from "../lib/types";
 import { effectiveStatus, notCheckableReason, shortDigest, versionChange } from "../lib/updates";
 
 /** Image updates for every container, newest first, with one-click update. */
@@ -93,11 +94,7 @@ export function UpdatesPage() {
                 {t("updates.allCurrentBody")}
               </EmptyState>
             ) : (
-              <ul className="divide-y divide-divider border-t border-divider">
-                {updates.map((u) => (
-                  <UpdateRow key={u.containerId} u={u} systemName={systems.get(u.systemId) ?? u.systemId} now={now} />
-                ))}
-              </ul>
+              <Grouped items={updates} systems={systems} live={live} render={(u) => <UpdateRow key={u.containerId} u={u} now={now} />} />
             )}
           </Card>
           {current.length > 0 && (
@@ -106,11 +103,12 @@ export function UpdatesPage() {
                 <summary className="cursor-pointer px-6 py-5 text-[17px] font-semibold">
                   {t("updates.current", { count: current.length })}
                 </summary>
-                <ul className="divide-y divide-divider border-t border-divider">
-                  {current.map((u) => (
-                    <SimpleRow key={u.containerId} u={u} systemName={systems.get(u.systemId) ?? u.systemId} detail={u.localVersion || shortDigest(u.localDigest)} />
-                  ))}
-                </ul>
+                <Grouped
+                  items={current}
+                  systems={systems}
+                  live={live}
+                  render={(u) => <SimpleRow key={u.containerId} u={u} detail={u.localVersion || shortDigest(u.localDigest)} />}
+                />
               </details>
             </Card>
           )}
@@ -118,11 +116,12 @@ export function UpdatesPage() {
             <Card>
               <details open={other.some((u) => u.status === "error")}>
                 <summary className="cursor-pointer px-6 py-5 text-[17px] font-semibold">{t("updates.cantCheck", { count: other.length })}</summary>
-                <ul className="divide-y divide-divider border-t border-divider">
-                  {other.map((u) => (
-                    <SimpleRow key={u.containerId} u={u} systemName={systems.get(u.systemId) ?? u.systemId} detail={notCheckableReason(u)} warn={u.status === "error"} />
-                  ))}
-                </ul>
+                <Grouped
+                  items={other}
+                  systems={systems}
+                  live={live}
+                  render={(u) => <SimpleRow key={u.containerId} u={u} detail={notCheckableReason(u)} warn={u.status === "error"} />}
+                />
               </details>
             </Card>
           )}
@@ -130,6 +129,52 @@ export function UpdatesPage() {
         </div>
       )}
     </>
+  );
+}
+
+/** Lists items under one heading per host and stack (compose project, or
+ * shared name), the same grouping as the Containers page. */
+function Grouped({
+  items,
+  systems,
+  live,
+  render,
+}: {
+  items: ImageUpdate[];
+  systems: Map<string, string>;
+  live: Map<number, LiveContainer>;
+  render: (u: ImageUpdate) => ReactNode;
+}) {
+  const groups = useMemo(() => {
+    const byHost = new Map<string, ImageUpdate[]>();
+    for (const u of items) byHost.set(u.systemId, [...(byHost.get(u.systemId) ?? []), u]);
+    const hosts = [...byHost.entries()]
+      .map(([id, list]) => ({ host: systems.get(id) ?? id, list }))
+      .sort((a, b) => a.host.localeCompare(b.host));
+    return hosts.flatMap(({ host, list }) =>
+      groupStacks(list, (u) => u.name, (u) => live.get(u.containerId)?.labels).map((st) => ({ key: `${host}/${st.key}`, host, stack: st.key ? st.name : "", items: st.items })),
+    );
+  }, [items, systems, live]);
+  return (
+    <div className="border-t border-divider">
+      {groups.map((g) => (
+        <section key={g.key} aria-label={g.stack ? `${g.host} · ${g.stack}` : g.host}>
+          <h3 className="flex items-baseline gap-2 border-b border-divider bg-[#0f0f11] px-6 py-2 text-sm">
+            <span className="text-muted">{g.host}</span>
+            {g.stack && (
+              <>
+                <span className="text-muted" aria-hidden>
+                  /
+                </span>
+                <span className="font-medium">{g.stack}</span>
+              </>
+            )}
+            <span className="text-muted">· {g.items.length}</span>
+          </h3>
+          <ul className="divide-y divide-divider">{g.items.map(render)}</ul>
+        </section>
+      ))}
+    </div>
   );
 }
 
@@ -141,13 +186,12 @@ function ContainerName({ u }: { u: ImageUpdate }) {
   );
 }
 
-function SimpleRow({ u, systemName, detail, warn }: { u: ImageUpdate; systemName: string; detail: string; warn?: boolean }) {
+function SimpleRow({ u, detail, warn }: { u: ImageUpdate; detail: string; warn?: boolean }) {
   return (
     <li className="flex flex-wrap items-center gap-x-6 gap-y-1 px-6 py-3">
-      <span className="min-w-[180px]">
+      <span className="min-w-[200px]">
         <ContainerName u={u} />
       </span>
-      <span className="min-w-[120px] text-[15px] text-muted">{systemName}</span>
       <span className="min-w-0 flex-1 truncate font-mono text-[14px] text-muted" title={u.image}>
         {u.image}
       </span>
@@ -156,7 +200,7 @@ function SimpleRow({ u, systemName, detail, warn }: { u: ImageUpdate; systemName
   );
 }
 
-function UpdateRow({ u, systemName, now }: { u: ImageUpdate; systemName: string; now: number }) {
+function UpdateRow({ u, now }: { u: ImageUpdate; now: number }) {
   const me = useMe();
   const admin = canManage(me.data);
   const detail = useContainer(admin ? u.containerId : null);
@@ -186,9 +230,8 @@ function UpdateRow({ u, systemName, now }: { u: ImageUpdate; systemName: string;
 
   return (
     <li className="flex flex-wrap items-center gap-x-6 gap-y-2 px-6 py-4">
-      <div className="min-w-[180px]">
+      <div className="min-w-[200px]">
         <ContainerName u={u} />
-        <div className="text-sm text-muted">{systemName}</div>
       </div>
       <div className="min-w-0 flex-1">
         <div className="truncate font-mono text-[14px]" title={u.ref}>

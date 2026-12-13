@@ -61,7 +61,7 @@ func TestRegistriesAndImageUpdates(t *testing.T) {
 		t.Fatalf("bad settings: %d %v", code, out)
 	}
 
-	h.do(t, "POST", "/api/users", map[string]string{"email": "v@example.com", "role": "viewer", "password": "viewer-pass"})
+	h.do(t, "POST", "/api/users", map[string]any{"email": "v@example.com", "role": "viewer", "password": "viewer-pass", "mustChangePassword": false})
 	v := h.as(t, "v@example.com", "viewer-pass")
 	if code, _ := v.do(t, "GET", "/api/registries", nil); code != http.StatusForbidden {
 		t.Fatalf("viewer reads registries: %d", code)
@@ -153,7 +153,7 @@ func TestStartPage(t *testing.T) {
 		t.Fatalf("tiles after group delete %+v", tiles)
 	}
 
-	h.do(t, "POST", "/api/users", map[string]string{"email": "v@example.com", "role": "viewer", "password": "viewer-pass"})
+	h.do(t, "POST", "/api/users", map[string]any{"email": "v@example.com", "role": "viewer", "password": "viewer-pass", "mustChangePassword": false})
 	v := h.as(t, "v@example.com", "viewer-pass")
 	if code, _ := v.do(t, "POST", "/api/start/tiles", map[string]any{"name": "x", "url": "http://a"}); code != http.StatusForbidden {
 		t.Fatalf("viewer adds a tile: %d", code)

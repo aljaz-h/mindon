@@ -28,7 +28,7 @@ export function ChartCard({ title, subtitle, ts, values, color, format, current,
   const hasData = values.some((v) => v != null);
 
   return (
-    <Card className="flex flex-col px-6 pb-4 pt-5">
+    <Card className="flex min-w-0 flex-col px-4 pb-4 pt-5 sm:px-6">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h3 className="text-[17px] font-semibold">{title}</h3>
@@ -36,11 +36,11 @@ export function ChartCard({ title, subtitle, ts, values, color, format, current,
             {hover != null && ts[hover] ? (longRange ? dateTime(ts[hover]) : clock(ts[hover])) : subtitle}
           </p>
         </div>
-        <div className={clsx("tabular text-[28px] font-semibold leading-none", valueClass)}>
+        <div className={clsx("tabular shrink-0 text-[24px] font-semibold leading-none sm:text-[28px]", valueClass)}>
           {shown == null ? "—" : format(shown)}
         </div>
       </div>
-      <div className="mt-4 flex-1">
+      <div className="mt-4 min-w-0 flex-1">
         {loading ? (
           <Skeleton className="h-[150px] w-full" />
         ) : !hasData ? (

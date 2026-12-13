@@ -297,20 +297,20 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch action {
 	case "ack":
-		_, err = s.Incidents.Acknowledge(ctx, id, u.Email)
+		_, err = s.Incidents.Acknowledge(ctx, id, u.Label())
 	case "silence":
 		if in.Minutes < 0 || in.Minutes > 7*24*60 {
 			writeError(w, http.StatusBadRequest, "silence for 0 minutes to 7 days")
 			return
 		}
-		_, err = s.Incidents.Silence(ctx, id, time.Duration(in.Minutes)*time.Minute, u.Email)
+		_, err = s.Incidents.Silence(ctx, id, time.Duration(in.Minutes)*time.Minute, u.Label())
 	case "note":
 		in.Text = strings.TrimSpace(in.Text)
 		if in.Text == "" || len(in.Text) > 2000 {
 			writeError(w, http.StatusBadRequest, "note must be 1–2000 characters")
 			return
 		}
-		err = s.Incidents.Note(ctx, id, in.Text, u.Email)
+		err = s.Incidents.Note(ctx, id, in.Text, u.Label())
 	case "correlate":
 		err = s.Incidents.Correlate(ctx, id)
 	default:
@@ -385,7 +385,7 @@ func (s *Server) postIncident(w http.ResponseWriter, r *http.Request) {
 		names = append(names, p.Title)
 	}
 	u, _ := currentUser(r)
-	_ = s.Incidents.Note(ctx, id, "posted to status page "+strings.Join(names, ", "), u.Email)
+	_ = s.Incidents.Note(ctx, id, "posted to status page "+strings.Join(names, ", "), u.Label())
 	s.audit(r, "incident.post", strconv.FormatInt(id, 10), strings.Join(names, ", "), true)
 	writeJSON(w, http.StatusOK, map[string]any{"pages": names})
 }
@@ -502,7 +502,7 @@ func (s *Server) addSilence(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	saved, err := s.Store.AddSilence(r.Context(), store.Silence{SystemID: in.SystemID, ContainerName: strings.TrimSpace(in.ContainerName),
 		MonitorID: in.MonitorID, RuleID: in.RuleID, StartsAt: now.UnixMilli(), EndsAt: now.Add(time.Duration(in.Minutes) * time.Minute).UnixMilli(),
-		Reason: strings.TrimSpace(in.Reason), CreatedBy: u.Email})
+		Reason: strings.TrimSpace(in.Reason), CreatedBy: u.Label()})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not save silence")
 		return

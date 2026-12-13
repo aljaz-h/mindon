@@ -264,7 +264,7 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 // audit records an action of the signed-in user.
 func (s *Server) audit(r *http.Request, action, target, detail string, ok bool) {
 	u, _ := currentUser(r)
-	if err := s.Store.AddAudit(r.Context(), store.AuditEntry{UserID: u.ID, UserEmail: u.Email, IP: clientIP(r), Action: action, Target: target, Detail: detail, OK: ok}); err != nil {
+	if err := s.Store.AddAudit(r.Context(), store.AuditEntry{UserID: u.ID, UserEmail: u.Label(), IP: clientIP(r), Action: action, Target: target, Detail: detail, OK: ok}); err != nil {
 		s.Log.Warn("audit log", "err", err)
 	}
 }

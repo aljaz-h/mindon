@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/mail"
 	"strings"
 	"sync"
 	"time"
@@ -152,20 +151,33 @@ func hashRecovery(codes []string) []string {
 func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 	u, _ := currentUser(r)
 	var in struct {
-		Name string `json:"name"`
+		Name     string  `json:"name"`
+		Username *string `json:"username"`
+		Email    *string `json:"email"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Keep the real role: the context may hold a lowered one.
 	cur, err := s.Store.UserByID(r.Context(), u.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "database error")
 		return
 	}
-	if err := s.Store.UpdateUser(r.Context(), u.ID, truncate(strings.TrimSpace(in.Name), 80), cur.Role); err != nil {
-		writeError(w, http.StatusInternalServerError, "could not save")
+	username, email := cur.Username, cur.Email
+	if in.Username != nil {
+		username = *in.Username
+	}
+	// The single sign-on link is by email, so SSO accounts keep theirs.
+	if in.Email != nil && !cur.SSO {
+		email = *in.Email
+	}
+	if username, email, err = cleanIdentity(username, email); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	err = s.Store.UpdateProfile(r.Context(), u.ID, username, email, truncate(strings.TrimSpace(in.Name), 80))
+	if s.userWriteError(w, err) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -202,11 +214,15 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not hash password")
 		return
 	}
-	if err := s.Store.SetPassword(r.Context(), u.ID, hash, sess.TokenHash); err != nil {
+	if ok, _ := auth.CheckPassword(u.PasswordHash, in.New); ok && u.MustChangePassword {
+		writeError(w, http.StatusBadRequest, "choose a password different from the one you were given")
+		return
+	}
+	if err := s.Store.SetPassword(r.Context(), u.ID, hash, sess.TokenHash, false); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not save")
 		return
 	}
-	s.audit(r, "account.password", u.Email, "", true)
+	s.audit(r, "account.password", u.Label(), "", true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -233,7 +249,7 @@ func (s *Server) twoFactorSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not store secret")
 		return
 	}
-	uri := auth.TOTPURI(secret, u.Email, "Mindon")
+	uri := auth.TOTPURI(secret, u.Label(), "Mindon")
 	png, err := auth.QRCodePNG(uri)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not draw QR code")
@@ -268,7 +284,7 @@ func (s *Server) twoFactorEnable(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not save")
 		return
 	}
-	s.audit(r, "account.2fa.enable", u.Email, "", true)
+	s.audit(r, "account.2fa.enable", u.Label(), "", true)
 	writeJSON(w, http.StatusOK, map[string]any{"recoveryCodes": codes})
 }
 
@@ -304,7 +320,7 @@ func (s *Server) twoFactorDisable(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not save")
 		return
 	}
-	s.audit(r, "account.2fa.disable", u.Email, "", true)
+	s.audit(r, "account.2fa.disable", u.Label(), "", true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -386,7 +402,7 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := auth.NewToken(apiKeyPrefix)
-	k := store.APIKey{UserID: u.ID, UserEmail: u.Email, Name: in.Name, Prefix: tok[:len(apiKeyPrefix)+6], TokenHash: auth.HashToken(tok), Role: in.Role}
+	k := store.APIKey{UserID: u.ID, UserEmail: u.Label(), Name: in.Name, Prefix: tok[:len(apiKeyPrefix)+6], TokenHash: auth.HashToken(tok), Role: in.Role}
 	if in.ExpiresInDays > 0 {
 		k.ExpiresAt = time.Now().Add(time.Duration(in.ExpiresInDays) * 24 * time.Hour).UnixMilli()
 	}
@@ -435,18 +451,21 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		Username string `json:"username"`
 		Email    string `json:"email"`
 		Name     string `json:"name"`
 		Role     string `json:"role"`
 		Password string `json:"password"`
+		// MustChange asks them to choose their own password at first sign-in.
+		MustChange *bool `json:"mustChangePassword"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	in.Email = strings.TrimSpace(in.Email)
-	if _, err := mail.ParseAddress(in.Email); err != nil {
-		writeError(w, http.StatusBadRequest, "enter a valid email address")
+	username, email, err := cleanIdentity(in.Username, in.Email)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if !store.ValidRole(in.Role) {
@@ -465,16 +484,13 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	u, err := s.Store.CreateUser(r.Context(), store.User{Email: in.Email, Name: truncate(strings.TrimSpace(in.Name), 80), Role: in.Role, PasswordHash: hash})
-	if errors.Is(err, store.ErrEmailTaken) {
-		writeError(w, http.StatusConflict, err.Error())
+	mustChange := hash != "" && (in.MustChange == nil || *in.MustChange)
+	u, err := s.Store.CreateUser(r.Context(), store.User{Username: username, Email: email, Name: truncate(strings.TrimSpace(in.Name), 80),
+		Role: in.Role, PasswordHash: hash, MustChangePassword: mustChange})
+	if s.userWriteError(w, err) {
 		return
 	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not create user")
-		return
-	}
-	s.audit(r, "user.create", u.Email, u.Role, true)
+	s.audit(r, "user.create", u.Label(), u.Role, true)
 	writeJSON(w, http.StatusCreated, u)
 }
 
@@ -485,8 +501,10 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name string `json:"name"`
-		Role string `json:"role"`
+		Name     string  `json:"name"`
+		Role     string  `json:"role"`
+		Username *string `json:"username"`
+		Email    *string `json:"email"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -497,11 +515,22 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "user not found")
 		return
 	}
-	err = s.Store.UpdateUser(r.Context(), id, truncate(strings.TrimSpace(in.Name), 80), in.Role)
+	username, email := target.Username, target.Email
+	if in.Username != nil {
+		username = *in.Username
+	}
+	if in.Email != nil && !target.SSO {
+		email = *in.Email
+	}
+	if username, email, err = cleanIdentity(username, email); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	err = s.Store.UpdateUser(r.Context(), id, username, email, truncate(strings.TrimSpace(in.Name), 80), in.Role)
 	if s.userWriteError(w, err) {
 		return
 	}
-	s.audit(r, "user.update", target.Email, target.Role+" → "+in.Role, true)
+	s.audit(r, "user.update", username, target.Role+" → "+in.Role, true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -523,7 +552,7 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 	if s.userWriteError(w, s.Store.DeleteUser(r.Context(), id)) {
 		return
 	}
-	s.audit(r, "user.delete", target.Email, "", true)
+	s.audit(r, "user.delete", target.Label(), "", true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -538,6 +567,8 @@ func (s *Server) resetUser(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Password  string `json:"password,omitempty"`
 		TwoFactor bool   `json:"disableTwoFactor,omitempty"`
+		// MustChange (default true) asks them to pick their own at next sign-in.
+		MustChange *bool `json:"mustChangePassword,omitempty"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -558,7 +589,8 @@ func (s *Server) resetUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		hash, err := auth.HashPassword(in.Password)
-		if err != nil || s.Store.SetPassword(r.Context(), id, hash, "") != nil {
+		mustChange := in.MustChange == nil || *in.MustChange
+		if err != nil || s.Store.SetPassword(r.Context(), id, hash, "", mustChange) != nil {
 			writeError(w, http.StatusInternalServerError, "could not save")
 			return
 		}
@@ -569,7 +601,7 @@ func (s *Server) resetUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.audit(r, "user.reset", target.Email, fmt.Sprintf("password=%t two-factor-off=%t", in.Password != "", in.TwoFactor), true)
+	s.audit(r, "user.reset", target.Label(), fmt.Sprintf("password=%t two-factor-off=%t", in.Password != "", in.TwoFactor), true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -577,6 +609,8 @@ func (s *Server) userWriteError(w http.ResponseWriter, err error) bool {
 	switch {
 	case err == nil:
 		return false
+	case errors.Is(err, store.ErrUsernameTaken), errors.Is(err, store.ErrEmailTaken):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrLastAdmin):
 		writeError(w, http.StatusConflict, "keep at least one admin: promote someone else first")
 	case errors.Is(err, store.ErrNotFound):

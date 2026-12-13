@@ -51,6 +51,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(healthcheck())
 	}
+	if len(os.Args) > 1 && os.Args[1] == "reset-password" {
+		if err := resetPassword(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "mindon:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	err := run()
 	if errors.Is(err, errRestart) {
 		reexec()
@@ -187,6 +194,9 @@ func run() error {
 	httpSrv := &http.Server{Addr: cfg.Addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
 	go func() { errc <- httpSrv.ListenAndServe() }()
+	if os.Getenv("MINDON_SECRET") != "" && len(cfg.Secret) < 32 {
+		log.Warn("MINDON_SECRET is short: use at least 32 random characters, for example from: openssl rand -hex 32")
+	}
 	log.Info("mindon hub started", "version", version.Version, "addr", cfg.Addr, "data", cfg.DataDir, "local_agent", cfg.LocalAgent)
 
 	restarting := false

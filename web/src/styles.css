@@ -123,3 +123,24 @@ body {
     color-scheme: light;
   }
 }
+
+/* Thin, dark scrollbars everywhere (Windows draws bright ones with arrows). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a2a30 transparent;
+}
+
+/* Tab strips scroll sideways on narrow screens but never show a scrollbar.
+   The divider is an inset shadow so the active tab's underline covers it
+   without the 1px overlap that made strips scroll vertically. */
+@utility tab-strip {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  box-shadow: inset 0 -1px 0 var(--color-divider);
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
