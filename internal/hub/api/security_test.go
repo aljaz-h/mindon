@@ -28,7 +28,7 @@ func TestForwardedClient(t *testing.T) {
 			r.Header.Set("X-Forwarded-For", c.xff)
 		}
 		r.Header.Set("X-Real-IP", "6.6.6.6")
-		if got := (proxyTrust{}).forwardedClient(r); got != c.want {
+		if got := (proxyTrust{private: true}).forwardedClient(r); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -52,6 +52,34 @@ func TestProxyTrustSetting(t *testing.T) {
 	}
 	if _, err := parseProxyTrust("10.0.0.0/99"); err == nil {
 		t.Error("bad CIDR accepted")
+	}
+}
+
+// Cloudflare → reverse proxy → hub: the visitor is found behind Cloudflare's
+// edge, and a forged entry from someone skipping Cloudflare is not believed.
+func TestProxyTrustCloudflare(t *testing.T) {
+	tr, err := parseProxyTrust("cloudflare")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, xff, want string }{
+		{"through cloudflare", "198.51.100.7, 172.70.1.2", "198.51.100.7"},
+		{"cloudflare over ipv6", "198.51.100.7, 2a06:98c0:3600::103", "198.51.100.7"},
+		{"bypassing cloudflare with a forged entry", "198.51.100.7, 203.0.113.66", "203.0.113.66"},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "172.18.0.5:443" // the reverse proxy on the Docker network
+		r.Header.Set("X-Forwarded-For", c.xff)
+		if got := tr.forwardedClient(r); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+	// Without the setting the edge address is the client, as before.
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "172.18.0.5:443"
+	r.Header.Set("X-Forwarded-For", "198.51.100.7, 172.70.1.2")
+	if got := (proxyTrust{private: true}).forwardedClient(r); got != "172.70.1.2" {
+		t.Errorf("default trust: got %q", got)
 	}
 }
 

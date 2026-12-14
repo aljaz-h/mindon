@@ -1,9 +1,11 @@
 import { clsx } from "clsx";
-import { Search } from "lucide-react";
+import { ChevronRight, Search } from "lucide-react";
 import { forwardRef, useMemo, useState } from "react";
 import { fuzzyScore } from "../../lib/fuzzy";
 import { isCrashLooping } from "../../lib/live";
+import { groupStacks, loadCollapsed, saveCollapsed, stackSearchText, type Stack } from "../../lib/stacks";
 import type { ContainerRow } from "../../lib/types";
+import { t } from "../../i18n";
 import { Skeleton } from "../ui";
 
 function dotColor(c: ContainerRow, now: number) {
@@ -16,6 +18,13 @@ function dotColor(c: ContainerRow, now: number) {
 export const ContainerList = forwardRef<HTMLInputElement, { rows: ContainerRow[] | undefined; selected: number | null; onSelect: (id: number) => void; now: number; className?: string }>(
   function ContainerList({ rows, selected, onSelect, now, className }, inputRef) {
     const [query, setQuery] = useState("");
+    const [collapsed, setCollapsed] = useState(() => loadCollapsed("logs"));
+    const toggle = (key: string) => {
+      const next = new Set(collapsed);
+      if (!next.delete(key)) next.add(key);
+      setCollapsed(next);
+      saveCollapsed(next, "logs");
+    };
     const groups = useMemo(() => {
       const m = new Map<string, { id: string; name: string; rows: ContainerRow[]; best: number }>();
       const score = new Map<number, number>();
@@ -24,7 +33,7 @@ export const ContainerList = forwardRef<HTMLInputElement, { rows: ContainerRow[]
         if (query) {
           // The name counts most; server and image only as a fallback.
           const byName = fuzzyScore(c.name, query);
-          const other = fuzzyScore(`${c.systemName} ${c.image}`, query);
+          const other = fuzzyScore(`${c.systemName} ${stackSearchText(c.labels)} ${c.image}`, query);
           const sc = byName ?? (other === null ? null : 100 + other);
           if (sc === null) continue;
           score.set(c.id, sc);
@@ -34,18 +43,21 @@ export const ContainerList = forwardRef<HTMLInputElement, { rows: ContainerRow[]
         g.best = Math.min(g.best, score.get(c.id) ?? 0);
         m.set(c.systemId, g);
       }
-      for (const g of m.values()) {
-        // Best match first while searching; otherwise running first, then by
-        // CPU, so busy containers are near the top.
-        g.rows.sort(
-          (a, b) =>
-            (score.get(a.id) ?? 0) - (score.get(b.id) ?? 0) ||
-            Number(b.state === "running") - Number(a.state === "running") ||
-            b.cpu - a.cpu ||
-            a.name.localeCompare(b.name),
-        );
-      }
-      return [...m.values()].sort((a, b) => (query ? a.best - b.best : 0) || a.name.localeCompare(b.name));
+      // Best match first while searching; otherwise running first, then by
+      // CPU, so busy containers are near the top.
+      const order = (a: ContainerRow, b: ContainerRow) =>
+        (score.get(a.id) ?? 0) - (score.get(b.id) ?? 0) ||
+        Number(b.state === "running") - Number(a.state === "running") ||
+        b.cpu - a.cpu ||
+        a.name.localeCompare(b.name);
+      return [...m.values()]
+        .sort((a, b) => (query ? a.best - b.best : 0) || a.name.localeCompare(b.name))
+        .map((g) => ({
+          ...g,
+          rows: g.rows.sort(order),
+          // While searching the list stays flat, ranked by match.
+          stacks: query ? null : groupStacks(g.rows, (c) => c.name, (c) => c.labels, order),
+        }));
     }, [rows, query]);
 
     return (
@@ -89,25 +101,22 @@ export const ContainerList = forwardRef<HTMLInputElement, { rows: ContainerRow[]
                   <span className="truncate">{g.name}</span>
                   <span className="text-[13px] font-normal text-muted">{g.rows.length}</span>
                 </div>
-                <ul>
-                  {g.rows.map((c) => (
-                    <li key={c.id}>
-                      <button
-                        type="button"
-                        onClick={() => onSelect(c.id)}
-                        aria-current={selected === c.id ? "true" : undefined}
-                        className={clsx(
-                          "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors",
-                          selected === c.id ? "bg-[#1f1f24] text-text" : "text-[#d4d4d8] hover:bg-card-hover",
-                        )}
-                      >
-                        <span aria-hidden="true" className={clsx("size-2 shrink-0 rounded-full", dotColor(c, now))} />
-                        <span className="min-w-0 flex-1 truncate font-mono text-[15px]">{c.name}</span>
-                        <span className="tabular shrink-0 text-[13px] text-muted">{c.state === "running" ? `${Math.round(c.cpu)}%` : c.state === "exited" ? "stopped" : c.state}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                {!g.stacks || (g.stacks.length === 1 && !g.stacks[0].key) ? (
+                  <Rows rows={g.rows} selected={selected} onSelect={onSelect} now={now} />
+                ) : (
+                  g.stacks.map((st) => {
+                    const key = `${g.id}/${st.key}`;
+                    const open = !collapsed.has(key);
+                    // A collapsed stack still shows the container being read.
+                    const shown = open ? st.items : st.items.filter((c) => c.id === selected);
+                    return (
+                      <div key={key}>
+                        <StackHeading stack={st} open={open} onToggle={() => toggle(key)} />
+                        <Rows rows={shown} selected={selected} onSelect={onSelect} now={now} indent />
+                      </div>
+                    );
+                  })
+                )}
               </div>
             ))
           )}
@@ -116,3 +125,49 @@ export const ContainerList = forwardRef<HTMLInputElement, { rows: ContainerRow[]
     );
   },
 );
+
+function Rows({ rows, selected, onSelect, now, indent }: { rows: ContainerRow[]; selected: number | null; onSelect: (id: number) => void; now: number; indent?: boolean }) {
+  if (rows.length === 0) return null;
+  return (
+    <ul>
+      {rows.map((c) => (
+        <li key={c.id}>
+          <button
+            type="button"
+            onClick={() => onSelect(c.id)}
+            aria-current={selected === c.id ? "true" : undefined}
+            className={clsx(
+              "flex w-full items-center gap-3 rounded-lg py-2 pr-3 text-left transition-colors",
+              indent ? "pl-7" : "pl-3",
+              selected === c.id ? "bg-[#1f1f24] text-text" : "text-[#d4d4d8] hover:bg-card-hover",
+            )}
+          >
+            <span aria-hidden="true" className={clsx("size-2 shrink-0 rounded-full", dotColor(c, now))} />
+            <span className="min-w-0 flex-1 truncate font-mono text-[15px]" title={c.name}>
+              {c.name}
+            </span>
+            <span className="tabular shrink-0 text-[13px] text-muted">{c.state === "running" ? `${Math.round(c.cpu)}%` : c.state === "exited" ? "stopped" : c.state}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A stack's heading in the list: name, count, a dot when one is down. */
+function StackHeading({ stack, open, onToggle }: { stack: Stack<ContainerRow>; open: boolean; onToggle: () => void }) {
+  const down = stack.items.some((c) => c.state !== "running");
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      className="mt-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[13px] text-muted hover:bg-card-hover hover:text-text"
+    >
+      <ChevronRight size={14} aria-hidden className={clsx("shrink-0 transition-transform", open && "rotate-90")} />
+      <span className={clsx("min-w-0 truncate font-medium", stack.key && "text-[#d4d4d8]")}>{stack.key ? stack.name : t("stacks.standalone")}</span>
+      {down && <span className="size-1.5 shrink-0 rounded-full bg-bad" aria-label={t("stacks.someStopped")} />}
+      <span className="ml-auto shrink-0">{stack.items.length}</span>
+    </button>
+  );
+}

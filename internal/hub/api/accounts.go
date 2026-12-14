@@ -78,6 +78,7 @@ func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.loginLimit.Allow(clientIP(r)) {
+		s.signInFailed(r, "", "rate limited")
 		w.Header().Set("Retry-After", "300")
 		writeError(w, http.StatusTooManyRequests, "too many sign-in attempts: wait a few minutes")
 		return
@@ -101,6 +102,7 @@ func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.checkSecondFactor(r, u, in.Code) {
+		s.signInFailed(r, u.Username, "wrong two-factor code")
 		writeError(w, http.StatusUnauthorized, "wrong code")
 		return
 	}

@@ -11,7 +11,7 @@ import { useContainers, useImageUpdates, useOverview } from "../lib/queries";
 import { byContainer, effectiveStatus } from "../lib/updates";
 import type { ContainerRow } from "../lib/types";
 import { fuzzy } from "../lib/fuzzy";
-import { groupStacks, loadCollapsed, saveCollapsed, stackLabel, type Stack } from "../lib/stacks";
+import { groupStacks, loadCollapsed, saveCollapsed, stackSearchText, type Stack } from "../lib/stacks";
 import { ContainerStatus, MemCell } from "./ServerDetail";
 import { UpdateBadge } from "./Updates";
 
@@ -34,7 +34,7 @@ export function ContainersPage() {
   const groups = useMemo(() => {
     const m = new Map<string, { name: string; id: string; rows: ContainerRow[] }>();
     for (const c of q.data ?? []) {
-      if (query && !fuzzy(`${c.name} ${c.image} ${c.systemName} ${stackLabel(c.labels)}`, query)) continue;
+      if (query && !fuzzy(`${c.name} ${c.image} ${c.systemName} ${stackSearchText(c.labels)}`, query)) continue;
       const g = m.get(c.systemId) ?? { name: c.systemName, id: c.systemId, rows: [] };
       g.rows.push(c);
       m.set(c.systemId, g);

@@ -335,6 +335,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	acct := "acct:" + strings.ToLower(login)
 	if !s.loginLimit.Allow(key) || !s.accountLimit.Allow(acct) {
+		s.signInFailed(r, login, "rate limited")
 		w.Header().Set("Retry-After", "300")
 		writeError(w, http.StatusTooManyRequests, "too many sign-in attempts: wait a few minutes")
 		return
@@ -342,10 +343,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	u, err := s.Store.UserByLogin(r.Context(), login)
 	if err != nil || login == "" {
 		auth.CheckDummy(in.Password)
+		s.signInFailed(r, login, "wrong username or password")
 		writeError(w, http.StatusUnauthorized, "wrong username or password")
 		return
 	}
 	if ok, _ := auth.CheckPassword(u.PasswordHash, in.Password); !ok {
+		s.signInFailed(r, login, "wrong username or password")
 		writeError(w, http.StatusUnauthorized, "wrong username or password")
 		return
 	}
@@ -356,6 +359,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.loginLimit.Reset(key)
 	s.accountLimit.Reset(acct)
 	s.finishLogin(w, r, u)
+}
+
+// signInFailed logs a refused sign-in with the visitor's address, one line
+// in a fixed shape, so CrowdSec or fail2ban reading the hub's log can ban
+// whoever keeps guessing. The same reason is logged whether or not the
+// account exists.
+func (s *Server) signInFailed(r *http.Request, login, reason string) {
+	if len(login) > 64 {
+		login = login[:64]
+	}
+	s.Log.Warn("sign-in failed", "ip", clientIP(r), "login", login, "reason", reason)
 }
 
 // finishLogin starts the session once every factor has been checked.

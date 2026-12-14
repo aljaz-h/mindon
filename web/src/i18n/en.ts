@@ -23,6 +23,7 @@ export const en = {
   "stacks.someDown": "{running} of {total} running",
   "stacks.guessed": "by name",
   "stacks.guessedHint": "Grouped because the names share a prefix. Add the label mindon.group=<name> to choose the group yourself.",
+  "stacks.someStopped": "Some containers are not running",
   "stacks.collapseAll": "Collapse all",
   "stacks.expandAll": "Expand all",
   "nav.section.infra": "Infrastructure",

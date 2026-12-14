@@ -168,7 +168,7 @@ Everything has a default. Set these only if you need them:
 | `MINDON_RETENTION_RAW` / `_1M` / `_1H` | `24h` / `7d` / `365d` | How long 10-second, 1-minute and 1-hour data is kept |
 | `MINDON_SECRET` | generated into `/data/secret.key` | Key that encrypts notification channel settings (webhook URLs, tokens, SMTP passwords). Back it up with the database; without it those settings can't be read and must be re-entered. |
 | `MINDON_DISABLE_ACTIONS` | `false` | Make the built-in agent refuse container actions and shells, whatever the settings say |
-| `MINDON_TRUSTED_PROXIES` | private addresses | Who may set `X-Forwarded-For`: `none`, or addresses/CIDRs such as `172.18.0.0/16` |
+| `MINDON_TRUSTED_PROXIES` | private addresses | Who may set `X-Forwarded-For`: `none`, `cloudflare` (Cloudflare in front of your proxy), or addresses/CIDRs such as `172.18.0.0/16` |
 | `MINDON_SETUP_CODE` | random, printed on first start | Fixed setup code for scripted installs |
 | `MINDON_UPDATE_CHECK` | `true` | Look for new releases on GitHub once a day (nothing about you is sent) |
 | `MINDON_IMAGE_UPDATES` | `true` | Check container images for updates (schedule in Settings → Updates). Needs access to the registries your images come from |
@@ -256,6 +256,16 @@ curl -H "Authorization: Bearer mdk_admin_key" -o mindon.db.gz https://mindon.exa
 6. **Back up** `secret.key` together with the database (Settings → Backups).
 
 Monitors refuse link-local addresses (`169.254.0.0/16`, `fe80::/10`) and other cloud metadata endpoints, so an editor can't use a monitor to read your VPS provider's instance credentials.
+
+### Open to the internet (without a VPN)
+
+Mindon is built to sit on a public address behind a reverse proxy: everything except status pages, badges, the start page's public view, push URLs and agent connections needs a signed-in account; sign-ins are rate limited per address and per account; sessions are `HttpOnly` cookies with CSRF tokens; and the first admin needs the setup code from the log. What protects you most is still in your hands:
+
+- **Turn on two-factor sign-in** for every admin, and use long passwords.
+- **Keep container actions off** on servers where you don't need them, or set `MINDON_DISABLE_ACTIONS=true` / `DISABLE_ACTIONS=true`. An admin account can open a shell in your containers; the hub can also read the Docker socket, which on Linux is as good as root on that host.
+- **Behind Cloudflare,** set `MINDON_TRUSTED_PROXIES=cloudflare`. Otherwise the hub sees Cloudflare's address instead of the visitor's, so rate limits and the audit log are per Cloudflare edge rather than per visitor. Use SSL mode **Full (strict)**, and if WAF or bot rules challenge visitors, skip them for `/agent/connect` and `/push/*` (agents and cron jobs can't solve a challenge).
+- **CrowdSec or fail2ban:** every refused sign-in is one log line, `level=WARN msg="sign-in failed" ip=… login=… reason=…`, in `docker logs mindon`. Ban on that `ip`; behind Cloudflare, ban at Cloudflare (CrowdSec's Cloudflare bouncer), since your server only ever sees Cloudflare's addresses.
+- **Want it private after all?** Put Cloudflare Access (or any sign-in proxy) in front, with a bypass for `/agent/connect`, `/push/*` and, if you publish them, `/status/*`, `/home` and `/api/public/*`.
 
 ### HTTPS and reverse proxies
 

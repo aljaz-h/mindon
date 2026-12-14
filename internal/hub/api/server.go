@@ -268,6 +268,11 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if requestIsTLS(r) {
+			// Browsers that once reached the hub over HTTPS refuse plain HTTP
+			// for a year. Sub-domains are left alone: they may be other apps.
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

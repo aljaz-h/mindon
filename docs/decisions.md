@@ -212,3 +212,9 @@ A password set by someone else (an admin creating or resetting an account, or `r
 ## Stack grouping on the Containers and Updates pages
 
 Groups come from labels the user already has (`com.docker.compose.project`, the swarm and podman-compose equivalents), with `mindon.group` as an explicit override. Unlabelled containers whose names share a first word of 3+ characters (`immich_server`, `immich_redis`) are grouped too, marked "by name", because `docker run`-style setups are common. A compose project with a single container gets no heading (it would add a header per container) unless named with `mindon.group`. Grouping is per server, done in the browser from labels the agent already sends, so no protocol or API change was needed.
+
+## Cloudflare as a trusted proxy (opt-in)
+
+Behind Cloudflare → reverse proxy → hub, X-Forwarded-For reads `visitor, cloudflare-edge` and the proxy's own address is the peer. With only private addresses trusted, the edge address became the "client", so login limits were per Cloudflare edge: weaker per-visitor limits, and anyone on the same edge could exhaust them for everyone. `MINDON_TRUSTED_PROXIES=cloudflare` adds Cloudflare's published ranges (plus private ones) to the hops skipped from the right. Someone reaching the origin directly can't forge an address: their own address is the rightmost untrusted hop. It stays opt-in because traffic sent through a Cloudflare Worker also leaves from Cloudflare's ranges, with an X-Forwarded-For the sender chooses. That only affects the per-address limit; the per-account limit (30 tries per 15 minutes) still holds. The ranges are embedded rather than fetched, so the hub keeps working offline; they've been unchanged for years.
+
+Failed sign-ins are logged at WARN in one fixed shape so CrowdSec or fail2ban can act on them, with the same reason whether or not the account exists.

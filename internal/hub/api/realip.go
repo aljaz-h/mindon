@@ -32,27 +32,53 @@ func realIP(trusted proxyTrust) func(http.Handler) http.Handler {
 	}
 }
 
-// proxyTrust says which peers may set X-Forwarded-For: nil nets means any
-// loopback or private address (the default); none trusts nobody.
+// proxyTrust says which peers may set X-Forwarded-For: any loopback or
+// private address (private, the default), listed networks, or nobody.
 type proxyTrust struct {
-	none bool
-	nets []*net.IPNet
+	none    bool
+	private bool
+	nets    []*net.IPNet
+}
+
+// cloudflareRanges are Cloudflare's published edge networks
+// (https://www.cloudflare.com/ips/), stable for years. Trusting them lets the
+// hub see the visitor behind Cloudflare and a reverse proxy, instead of
+// Cloudflare's edge address.
+var cloudflareRanges = []string{
+	"173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+	"108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
+	"162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+	"2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32",
+	"2a06:98c0::/29", "2c0f:f248::/32",
 }
 
 // parseProxyTrust reads MINDON_TRUSTED_PROXIES: empty or "private" for the
-// default, "none", or a comma-separated list of CIDRs or addresses.
+// default, "none", or a comma-separated list of CIDRs, addresses and the
+// words "private" and "cloudflare" (Cloudflare's networks plus private ones,
+// for Cloudflare in front of a proxy on the same host).
 func parseProxyTrust(v string) (proxyTrust, error) {
 	v = strings.TrimSpace(strings.ToLower(v))
 	switch v {
 	case "", "private":
-		return proxyTrust{}, nil
+		return proxyTrust{private: true}, nil
 	case "none":
 		return proxyTrust{none: true}, nil
 	}
 	var t proxyTrust
 	for _, part := range strings.Split(v, ",") {
 		part = strings.TrimSpace(part)
-		if part == "" {
+		switch part {
+		case "":
+			continue
+		case "private":
+			t.private = true
+			continue
+		case "cloudflare":
+			t.private = true
+			for _, c := range cloudflareRanges {
+				_, n, _ := net.ParseCIDR(c)
+				t.nets = append(t.nets, n)
+			}
 			continue
 		}
 		if !strings.Contains(part, "/") {
@@ -68,7 +94,7 @@ func parseProxyTrust(v string) (proxyTrust, error) {
 		}
 		t.nets = append(t.nets, n)
 	}
-	if len(t.nets) == 0 {
+	if len(t.nets) == 0 && !t.private {
 		return proxyTrust{none: true}, nil
 	}
 	return t, nil
@@ -78,8 +104,8 @@ func (t proxyTrust) trusts(ip net.IP) bool {
 	if ip == nil || t.none {
 		return false
 	}
-	if t.nets == nil {
-		return privateHop(ip)
+	if t.private && privateHop(ip) {
+		return true
 	}
 	for _, n := range t.nets {
 		if n.Contains(ip) {

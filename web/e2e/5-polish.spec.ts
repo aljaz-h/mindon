@@ -66,6 +66,7 @@ test("admin adds a user who turns on two-factor sign-in", async ({ page, browser
 
   // Signing in again asks for a code; a used step is refused.
   await other.getByRole("button", { name: "Sign out" }).click();
+  await expect(other.getByRole("button", { name: "Sign in" })).toBeVisible();
   await signIn(other, "viewer", "viewer-password");
   await expect(other.getByRole("heading", { name: "Two-factor sign-in" })).toBeVisible();
   await other.getByLabel("Code").fill(totp(secret, step - 1));

@@ -13,6 +13,24 @@ export function stackLabel(labels: Record<string, string> | null | undefined): s
   return "";
 }
 
+/** Labels some platforms put a readable name in, when the compose project
+ * itself is a generated id (Coolify names projects like "inqgvbnhfwktl84…"). */
+const nameLabels = ["mindon.group", "coolify.resourceName", "coolify.projectName"];
+
+/** The heading for a stack: a readable name from the labels, if any. */
+function stackTitle(labels: Record<string, string> | null | undefined, fallback: string): string {
+  for (const k of nameLabels) {
+    const v = labels?.[k]?.trim();
+    if (v) return v;
+  }
+  return fallback;
+}
+
+/** Everything a search should match a container's stack by. */
+export function stackSearchText(labels: Record<string, string> | null | undefined): string {
+  return [stackLabel(labels), ...nameLabels.map((k) => labels?.[k] ?? "")].filter(Boolean).join(" ");
+}
+
 /** First word of a container name ("immich_server" → "immich"), used to
  * group unlabelled containers that clearly belong together. */
 function namePrefix(name: string): string {
@@ -35,7 +53,13 @@ export interface Stack<T> {
  * or more), then everything else as "other" (key ""). Stacks are sorted by
  * name, the others last.
  */
-export function groupStacks<T>(items: T[], name: (t: T) => string, labels: (t: T) => Record<string, string> | null | undefined): Stack<T>[] {
+export function groupStacks<T>(
+  items: T[],
+  name: (t: T) => string,
+  labels: (t: T) => Record<string, string> | null | undefined,
+  /** Order within a stack; by name when omitted. */
+  order: (a: T, b: T) => number = (a, b) => name(a).localeCompare(name(b)),
+): Stack<T>[] {
   const byKey = new Map<string, Stack<T>>();
   const chosen = new Set<string>();
   const loose: T[] = [];
@@ -48,7 +72,7 @@ export function groupStacks<T>(items: T[], name: (t: T) => string, labels: (t: T
     }
     const k = s.toLowerCase();
     if (l?.["mindon.group"]?.trim()) chosen.add(k);
-    const g = byKey.get(k) ?? { key: k, name: s, guessed: false, items: [] };
+    const g = byKey.get(k) ?? { key: k, name: stackTitle(l, s), guessed: false, items: [] };
     g.items.push(it);
     byKey.set(k, g);
   }
@@ -76,25 +100,28 @@ export function groupStacks<T>(items: T[], name: (t: T) => string, labels: (t: T
     }
   }
   const out = [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name));
-  for (const g of out) g.items.sort((a, b) => name(a).localeCompare(name(b)));
-  if (standalone.length) out.push({ key: "", name: "", guessed: false, items: standalone.sort((a, b) => name(a).localeCompare(name(b))) });
+  for (const g of out) g.items.sort(order);
+  if (standalone.length) out.push({ key: "", name: "", guessed: false, items: standalone.sort(order) });
   return out;
 }
 
-const storeKey = "mindon.collapsedStacks";
+/** Collapsed stacks, remembered per browser and per page ("" for the
+ * Containers page, which came first). */
+function storeKey(scope: string) {
+  return scope ? `mindon.collapsedStacks.${scope}` : "mindon.collapsedStacks";
+}
 
-/** Collapsed stacks, remembered per browser. */
-export function loadCollapsed(): Set<string> {
+export function loadCollapsed(scope = ""): Set<string> {
   try {
-    return new Set(JSON.parse(localStorage.getItem(storeKey) ?? "[]") as string[]);
+    return new Set(JSON.parse(localStorage.getItem(storeKey(scope)) ?? "[]") as string[]);
   } catch {
     return new Set();
   }
 }
 
-export function saveCollapsed(s: Set<string>) {
+export function saveCollapsed(s: Set<string>, scope = "") {
   try {
-    localStorage.setItem(storeKey, JSON.stringify([...s]));
+    localStorage.setItem(storeKey(scope), JSON.stringify([...s]));
   } catch {
     // private mode: forget on reload
   }

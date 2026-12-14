@@ -47,6 +47,12 @@ describe("stacks", () => {
     ]);
   });
 
+  it("titles generated compose projects with Coolify's resource name", () => {
+    const l = { "com.docker.compose.project": "inqgvbnhfwktl84", "coolify.resourceName": "spool" };
+    const st = groupStacks([{ name: "web-inqgvbnhfwktl84", labels: l }, { name: "redis-inqgvbnhfwktl84", labels: l }], (c) => c.name, (c) => c.labels);
+    expect(st.map((s) => [s.key, s.name])).toEqual([["inqgvbnhfwktl84", "spool"]]);
+  });
+
   it("adds name-matched loose containers to a labelled stack of that name", () => {
     expect(group([{ name: "app", labels: { "com.docker.compose.project": "nextcloud" } }, { name: "nextcloud-cron" }, { name: "nextcloud-redis" }])).toEqual([
       ["nextcloud", false, ["app", "nextcloud-cron", "nextcloud-redis"]],

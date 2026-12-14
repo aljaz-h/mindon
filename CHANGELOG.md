@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.1 (2026-12-14): stacks in the log viewer, safer behind Cloudflare
+
+### Added
+- **`MINDON_TRUSTED_PROXIES=cloudflare`** for Cloudflare in front of a reverse proxy. The hub then rate limits and audits the visitor's address instead of Cloudflare's edge. A request that skips Cloudflare can't forge its address this way.
+- **Failed sign-ins are logged** (`level=WARN msg="sign-in failed" ip=… login=… reason=…`) so CrowdSec or fail2ban can ban repeat guessers. Wrong two-factor codes and rate-limited attempts are logged too.
+- **HSTS:** over HTTPS the hub tells browsers to use HTTPS only, for a year.
+- README: "Open to the internet (without a VPN)", with what's protected and what to set up.
+- The Logs page's container list is grouped by stack too: compose project, `mindon.group` label or shared name prefix, collapsible per server (remembered per browser), busiest containers first. A collapsed stack still shows the container you're reading; searching shows a flat ranked list and also matches stack names.
+- Stacks created by Coolify, whose compose projects are generated ids, are titled with Coolify's resource name instead.
+
+### Fixed
+- The end-to-end test of signing out and back in no longer races the app's own redirect.
+
 ## 0.7.0 (2026-12-13): users with usernames, stack grouping, stored-log fix
 
 ### Added
