@@ -116,7 +116,10 @@ function SettingsRouteView() {
 const logsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/logs",
-  validateSearch: (s: Record<string, unknown>): { c?: string } => (typeof s.c === "string" || typeof s.c === "number" ? { c: String(s.c) } : {}),
+  validateSearch: (s: Record<string, unknown>): { c?: string; h?: string } => ({
+    ...(typeof s.c === "string" || typeof s.c === "number" ? { c: String(s.c) } : {}),
+    ...(typeof s.h === "string" && s.h ? { h: s.h } : {}),
+  }),
   component: LogsPage,
 });
 const monitorsRoute = createRoute({

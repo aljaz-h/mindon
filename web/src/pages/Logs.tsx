@@ -2,7 +2,9 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { clsx } from "clsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ContainerList } from "../components/logs/ContainerList";
+import { HostSummary } from "../components/logs/HostSummary";
 import { LogPane, type PaneHandle } from "../components/logs/LogPane";
+import { useLogPrefs } from "../lib/logPrefs";
 import { ChevronLeft } from "lucide-react";
 import { t } from "../i18n";
 import { useMedia, useNow } from "../lib/hooks";
@@ -40,8 +42,12 @@ export function LogsPage() {
     [containers.data],
   );
 
+  const host = search.h;
+  const prefs = useLogPrefs();
   const setPanes = (next: number[]) =>
     navigate({ to: "/logs", search: { c: next.join(",") }, replace: true });
+  const showHost = (systemId: string) =>
+    navigate({ to: "/logs", search: { c: panes.join(","), h: systemId }, replace: true });
 
   // With nothing selected, open the busiest running container.
   useEffect(() => {
@@ -54,9 +60,20 @@ export function LogsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [containers.data?.length]);
 
-  // "/" focuses the search of the active pane.
+  // "/" focuses the search of the active pane; so does Ctrl+F (⌘F) unless
+  // turned off in Settings, in place of the browser's own find, which only
+  // sees the lines on screen.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const find = prefs.ctrlF && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f";
+      if (find && !host) {
+        const pane = paneRefs.current[active];
+        if (pane && panes[active]) {
+          e.preventDefault();
+          pane.focusSearch();
+        }
+        return;
+      }
       if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement;
       if (t.closest("input, textarea, [contenteditable=true], .xterm")) return;
@@ -67,13 +84,19 @@ export function LogsPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, panes]);
+  }, [active, panes, prefs.ctrlF, host]);
 
   const select = (id: number) => {
     const next = [...panes];
     next[active] = id;
     setPanes(next);
     setListOpen(false);
+  };
+  const openBeside = (id: number) => {
+    if (panes.length >= MAX_PANES) return select(id);
+    const next = panes[active] === 0 ? panes.map((p, i) => (i === active ? id : p)) : [...panes, id];
+    setPanes(next);
+    setActive(next.indexOf(id));
   };
   const split = () => {
     if (panes.length >= MAX_PANES) return;
@@ -96,6 +119,8 @@ export function LogsPage() {
         rows={containers.data}
         selected={panes[active] || null}
         onSelect={select}
+        onHost={showHost}
+        onOpenBeside={phone ? undefined : openBeside}
         now={now}
         className={!phone || listOpen ? "flex" : "hidden"}
       />
@@ -113,7 +138,9 @@ export function LogsPage() {
           >
             <ChevronLeft size={16} /> {t("logs.allContainers")}
           </button>
-          {panes[active] !== undefined && (
+          {host ? (
+            <HostSummary systemId={host} now={now} onOpen={select} />
+          ) : panes[active] !== undefined && (
             <div className="flex min-h-0 min-w-0 flex-1">
               <LogPane
                 key={panes[active]}
@@ -130,6 +157,8 @@ export function LogsPage() {
             </div>
           )}
         </div>
+      ) : host ? (
+        <HostSummary systemId={host} now={now} onOpen={select} />
       ) : (
         <div
           className={clsx(

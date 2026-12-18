@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -167,6 +168,9 @@ type containerRow struct {
 	ingest.LiveContainer
 	SystemID   string `json:"systemId"`
 	SystemName string `json:"systemName"`
+	// UpdatedAt is when the server last sent its containers (unix ms), 0
+	// when the hub has had no sample since it started.
+	UpdatedAt int64 `json:"updatedAt"`
 }
 
 func (s *Server) listContainers(w http.ResponseWriter, r *http.Request) {
@@ -182,8 +186,9 @@ func (s *Server) listContainers(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "could not load containers")
 			return
 		}
+		at := s.Ingest.Snapshot(sys.ID).ContainersTS
 		for _, c := range list {
-			out = append(out, containerRow{LiveContainer: c, SystemID: sys.ID, SystemName: sys.Name})
+			out = append(out, containerRow{LiveContainer: c, SystemID: sys.ID, SystemName: sys.Name, UpdatedAt: at})
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -210,6 +215,92 @@ func (s *Server) systemMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, series)
+}
+
+// systemContainerMetrics is every container's CPU and memory on one server,
+// for the stacked charts on the server page.
+func (s *Server) systemContainerMetrics(w http.ResponseWriter, r *http.Request) {
+	rg, ok := parseRange(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "range must be one of 1h, 12h, 24h, 7d, 30d")
+		return
+	}
+	series, err := s.Store.SystemContainerSeries(r.Context(), chi.URLParam(r, "id"), rg, time.Now())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load metrics")
+		return
+	}
+	writeJSON(w, http.StatusOK, series)
+}
+
+// detailGroups maps a detail chart group to the key prefixes it reads.
+var detailGroups = map[string][]string{
+	"cpu":  {"cpu|", "core|"},
+	"disk": {"disk|"},
+	"fs":   {"fs|"},
+	"net":  {"net|"},
+}
+
+// systemDetail returns the finer series behind a server's detail charts.
+// GET /api/systems/{id}/detail?group=cpu|disk|fs|net&range=1h
+func (s *Server) systemDetail(w http.ResponseWriter, r *http.Request) {
+	rg, ok := parseRange(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "range must be one of 1h, 12h, 24h, 7d, 30d")
+		return
+	}
+	prefixes, ok := detailGroups[r.URL.Query().Get("group")]
+	if !ok {
+		writeError(w, http.StatusBadRequest, "group must be cpu, disk, fs or net")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	now := time.Now()
+	var parts []store.DetailSeries
+	seen := map[int64]bool{}
+	for _, p := range prefixes {
+		part, err := s.Store.DetailSeries(r.Context(), id, p, rg, now)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not load metrics")
+			return
+		}
+		parts = append(parts, part)
+		for _, t := range part.TS {
+			seen[t] = true
+		}
+	}
+	ts := make([]int64, 0, len(seen))
+	for t := range seen {
+		ts = append(ts, t)
+	}
+	slices.Sort(ts)
+	out := store.DetailSeries{TS: ts, Series: map[string][]*float64{}}
+	for _, part := range parts {
+		for k, v := range alignDetail(part, ts).Series {
+			out.Series[k] = v
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// alignDetail moves series onto another time axis, leaving gaps where a
+// bucket has no value.
+func alignDetail(d store.DetailSeries, ts []int64) store.DetailSeries {
+	at := make(map[int64]int, len(d.TS))
+	for i, t := range d.TS {
+		at[t] = i
+	}
+	out := store.DetailSeries{TS: ts, Series: map[string][]*float64{}}
+	for k, vals := range d.Series {
+		nv := make([]*float64, len(ts))
+		for i, t := range ts {
+			if j, ok := at[t]; ok {
+				nv[i] = vals[j]
+			}
+		}
+		out.Series[k] = nv
+	}
+	return out
 }
 
 func (s *Server) containerMetrics(w http.ResponseWriter, r *http.Request) {

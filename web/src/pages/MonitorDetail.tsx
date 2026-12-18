@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { clsx } from "clsx";
 import { Copy, Pause, Pencil, Play, ScrollText, Server, Trash2, Zap } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
-import { AreaChart } from "../components/AreaChart";
+import { TimeChart } from "../components/TimeChart";
 import { canEdit, useMe } from "../components/auth";
 import { ConfirmDialog } from "../components/Modal";
 import { CheckStrip, intervalText, latencyText, MonitorStatusPill, typeLabels, uptimeText, uptimeTone } from "../components/monitors/bits";
@@ -301,7 +301,15 @@ function LatencyCard({ id, range, setRange }: { id: number; range: Range; setRan
         ) : pts.length < 2 ? (
           <div className="flex h-[180px] items-center justify-center text-muted">Not enough checks in this range yet.</div>
         ) : (
-          <AreaChart ts={ts} values={values} color="#60a5fa" height={180} label="Response time in milliseconds" onHover={setHover} />
+          <TimeChart
+            ts={ts}
+            series={[{ label: "Response time", color: "#60a5fa", values }]}
+            format={(v) => latencyText(v)}
+            longRange={range !== "24h" && range !== "1h"}
+            height={180}
+            label="Response time in milliseconds"
+            onHover={setHover}
+          />
         )}
       </div>
     </Card>

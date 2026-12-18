@@ -30,6 +30,12 @@ export function useLogStream(containerId: number | null, running: boolean, tail 
   const subRef = useRef("");
   const statusRef = useRef<StreamStatus>("idle");
   const attempts = useRef(0);
+  // Set while a resumed stream may still repeat lines from before it: the
+  // hub starts from this time, so only older lines are repeats. Cleared by
+  // the first lines that arrive; after that every line is new, even one that
+  // shares a millisecond with the previous or arrives out of order (stderr
+  // just behind stdout).
+  const resumeFrom = useRef(0);
 
   const set = (s: StreamStatus) => {
     statusRef.current = s;
@@ -42,6 +48,7 @@ export function useLogStream(containerId: number | null, running: boolean, tail 
     const buf = bufRef.current;
     const msg: Record<string, unknown> = { type: "logs.subscribe", sub: subRef.current, containerId, tail };
     if (buf.lastTs > 0) msg.since = buf.lastTs + 1;
+    resumeFrom.current = buf.lastTs > 0 ? buf.lastTs + 1 : 0;
     set("connecting");
     live.send(msg);
   };
@@ -62,9 +69,9 @@ export function useLogStream(containerId: number | null, running: boolean, tail 
       const c = m.payload as Chunk;
       if (c.sub !== sub) return;
       if (c.lines.length) {
-        // A resumed stream can overlap by a few lines with the same timestamp.
-        const last = bufRef.current.lastTs;
-        bufRef.current.add(c.lines.filter((l) => l.ts > last || last === 0));
+        const from = resumeFrom.current;
+        resumeFrom.current = 0;
+        bufRef.current.add(from ? c.lines.filter((l) => l.ts >= from) : c.lines);
         setVersion(bufRef.current.version);
       }
       if (c.dropped) setDropped((d) => d + (c.dropped ?? 0));

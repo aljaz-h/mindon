@@ -94,6 +94,8 @@ type SystemInfo struct {
 	IP        string `json:"ip"`
 	BootTime  int64  `json:"bootTime"` // unix seconds
 	HasDocker bool   `json:"hasDocker"`
+	// DockerVersion is the daemon's version (agents 0.8+).
+	DockerVersion string `json:"dockerVersion,omitempty"`
 }
 
 // Welcome is the hub's answer to Hello. Key is only set right after
@@ -111,9 +113,12 @@ type Refused struct {
 
 // HostMetrics is one sample of host-level metrics.
 type HostMetrics struct {
-	CPU       float64     `json:"cpu"` // percent, 0-100
-	MemUsed   uint64      `json:"memUsed"`
-	MemTotal  uint64      `json:"memTotal"`
+	CPU      float64 `json:"cpu"` // percent, 0-100
+	MemUsed  uint64  `json:"memUsed"`
+	MemTotal uint64  `json:"memTotal"`
+	// MemCache is reclaimable memory in use as page cache and buffers
+	// (available minus free): used + cache + free = total. Agents 0.8+.
+	MemCache  uint64      `json:"memCache,omitempty"`
 	SwapUsed  uint64      `json:"swapUsed"`
 	SwapTotal uint64      `json:"swapTotal"`
 	DiskRead  float64     `json:"diskRead"`  // bytes/s
@@ -126,6 +131,23 @@ type HostMetrics struct {
 	Load15    float64     `json:"load15"`
 	Uptime    uint64      `json:"uptime"` // seconds
 	Disks     []DiskUsage `json:"disks"`
+	// Detail holds finer series for the detail charts (agents 0.8+), keyed
+	// like "cpu|user", "core|0", "disk|sda|util", "fs|/data|used",
+	// "net|eth0|rx" or "net|eth0|rxTotal". Rates are per second, percents
+	// 0-100, totals are counters.
+	Detail map[string]float64 `json:"detail,omitempty"`
+	// Docker is how much disk Docker uses, sent every 15 minutes at most.
+	Docker *DockerDisk `json:"docker,omitempty"`
+}
+
+// DockerDisk is Docker's own disk use and what pruning would free.
+type DockerDisk struct {
+	Images                int64 `json:"images"`
+	ImagesReclaimable     int64 `json:"imagesReclaimable"`
+	Containers            int64 `json:"containers"`
+	BuildCache            int64 `json:"buildCache"`
+	BuildCacheReclaimable int64 `json:"buildCacheReclaimable"`
+	At                    int64 `json:"at"` // unix ms
 }
 
 // DiskUsage is the usage of one mounted filesystem.

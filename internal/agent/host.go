@@ -67,6 +67,9 @@ func (c *Collector) collectHost(ctx context.Context) protocol.HostMetrics {
 	if vm, err := mem.VirtualMemoryWithContext(ctx); err == nil {
 		m.MemTotal = vm.Total
 		m.MemUsed = vm.Total - vm.Available
+		if vm.Available > vm.Free {
+			m.MemCache = vm.Available - vm.Free
+		}
 	}
 	if sw, err := mem.SwapMemoryWithContext(ctx); err == nil {
 		m.SwapTotal, m.SwapUsed = sw.Total, sw.Used
@@ -91,6 +94,8 @@ func (c *Collector) collectHost(ctx context.Context) protocol.HostMetrics {
 
 	m.TempMax = maxTemp(ctx)
 	m.Disks = diskUsage(ctx)
+	m.Detail = c.collectDetail(ctx, now, m.Disks)
+	m.Docker = c.dockerDisk()
 	return m
 }
 
@@ -265,6 +270,7 @@ func (c *Collector) systemInfo(ctx context.Context) protocol.SystemInfo {
 	if c.docker != nil {
 		if di, err := c.docker.Info(ctx); err == nil {
 			info.HasDocker = true
+			info.DockerVersion = di.ServerVersion
 			if inContainer() || info.Hostname == "" {
 				info.Hostname = di.Name
 				info.OS = di.OperatingSystem

@@ -84,6 +84,8 @@ export interface HostMetrics {
   cpu: number;
   memUsed: number;
   memTotal: number;
+  memCache?: number;
+  docker?: DockerDisk;
   swapUsed: number;
   swapTotal: number;
   diskRead: number;
@@ -130,6 +132,7 @@ export interface System {
   actionsEnabled: boolean;
   logStorage: boolean;
   agentFeatures: string[] | null;
+  dockerVersion?: string;
 }
 
 export interface SystemView extends System {
@@ -169,6 +172,8 @@ export interface LiveContainer {
 export interface ContainerRow extends LiveContainer {
   systemId: string;
   systemName: string;
+  /** When the server last sent its containers (unix ms); 0 if not yet. */
+  updatedAt?: number;
 }
 
 export type Severity = "info" | "ok" | "warn" | "bad";
@@ -217,6 +222,44 @@ export interface HostSeries {
   temp: (number | null)[];
   diskUsed: number[];
   diskTotal: number[];
+  /** Page cache and buffers; zeros from agents older than 0.8. */
+  memCache?: number[];
+}
+
+/** One container's history. */
+export interface ContainerSeries {
+  ts: number[];
+  cpu: number[];
+  mem: number[];
+  memLimit: number[];
+  netRx: number[];
+  netTx: number[];
+  blkRead: number[];
+  blkWrite: number[];
+}
+
+/** Every container of a server on one time axis (null = no sample). */
+export interface SystemContainerSeries {
+  ts: number[];
+  containers: { id: number; name: string; cpu: (number | null)[]; mem: (number | null)[]; net?: (number | null)[] }[];
+}
+
+/** Detail series keyed like "cpu|user", "core|0", "disk|sda|util", "fs|/|used", "net|eth0|rx". */
+export interface DetailSeries {
+  ts: number[];
+  series: Record<string, (number | null)[]>;
+}
+
+export type DetailGroup = "cpu" | "disk" | "fs" | "net";
+
+/** Docker's own disk use, from `docker system df`. */
+export interface DockerDisk {
+  images: number;
+  imagesReclaimable: number;
+  containers: number;
+  buildCache: number;
+  buildCacheReclaimable: number;
+  at: number;
 }
 
 export type RangeName = "1h" | "12h" | "24h" | "7d" | "30d";

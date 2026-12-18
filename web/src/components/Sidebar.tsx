@@ -1,9 +1,12 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { clsx } from "clsx";
-import { Activity, ArrowUpCircle, Box, Globe, House, LayoutGrid, Menu, Package, Search, Server, Settings, Terminal, TriangleAlert, X } from "lucide-react";
+import { Activity, ArrowUpCircle, Box, ChevronsUpDown, Globe, House, LayoutGrid, LogOut, Menu, Package, Search, Server, Settings, Terminal, TriangleAlert, UserRound, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { t } from "../i18n";
+import { api } from "../lib/api";
 import { useImageUpdates, useOverview, useUpdates } from "../lib/queries";
 import { canManage, useMe } from "./auth";
 import { usePalette } from "./CommandPalette";
@@ -167,6 +170,7 @@ export function Sidebar({ compact = false }: { compact?: boolean }) {
       <div className="mt-3 border-t border-divider pt-3">
         <UpdateNotice mode={mode} />
         <NavLink item={{ to: "/settings", label: t("nav.settings"), icon: <Settings size={19} /> }} mode={mode} />
+        <UserMenu mode={mode} />
       </div>
     </aside>
   );
@@ -206,6 +210,7 @@ export function MobileBar() {
             <div className="mt-auto border-t border-divider pt-3">
               <UpdateNotice mode="full" />
               <NavLink item={{ to: "/settings", label: t("nav.settings"), icon: <Settings size={19} /> }} mode="full" onNavigate={close} />
+              <UserMenu mode="full" />
             </div>
           </Dialog.Content>
         </Dialog.Portal>
@@ -222,5 +227,60 @@ export function MobileBar() {
         <Search size={16} aria-hidden /> <span className="truncate">{t("nav.search")}</span>
       </button>
     </header>
+  );
+}
+
+/** Who is signed in, with their settings and Sign out, at the bottom of the
+ * navigation. */
+function UserMenu({ mode }: { mode: Mode }) {
+  const me = useMe();
+  const qc = useQueryClient();
+  const u = me.data?.user;
+  if (!u) return null;
+  const name = u.name || u.username;
+  const initial = (name.trim()[0] ?? "?").toUpperCase();
+  const iconOnly = mode === "icons";
+  const signOut = async () => {
+    await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+    qc.clear();
+    location.href = "/";
+  };
+  const item = "flex cursor-pointer items-center gap-2.5 rounded-md px-3 py-2 text-[15px] outline-none data-[highlighted]:bg-[#1f1f24]";
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger
+        className={clsx(
+          "mt-1 flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-muted outline-none hover:bg-card-hover hover:text-text focus-visible:ring-2 focus-visible:ring-accent",
+          iconOnly && "justify-center",
+        )}
+        aria-label={t("nav.accountMenu", { name })}
+        title={name}
+      >
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#27272a] text-[14px] font-semibold text-text" aria-hidden>
+          {initial}
+        </span>
+        <span className={clsx("min-w-0 flex-1", iconOnly ? "sr-only" : mode === "rail" ? "hidden lg:block" : "")}>
+          <span className="block truncate text-[15px] text-text">{name}</span>
+          <span className="block truncate text-[13px]">{t(`users.roleName.${u.role}` as const)}</span>
+        </span>
+        <ChevronsUpDown size={15} aria-hidden className={clsx("shrink-0", iconOnly ? "hidden" : mode === "rail" ? "hidden lg:block" : "")} />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content side={mode === "full" ? "top" : "right"} align="end" sideOffset={8} className="z-50 min-w-56 rounded-lg border border-border bg-card p-1 shadow-xl">
+          <DropdownMenu.Label className="px-3 pb-1 pt-2 text-[13px] text-muted">
+            {t("nav.signedInAs")} <span className="text-text">{u.username}</span>
+          </DropdownMenu.Label>
+          <DropdownMenu.Separator className="my-1 h-px bg-divider" />
+          <DropdownMenu.Item asChild className={item}>
+            <Link to="/settings">
+              <UserRound size={16} aria-hidden /> {t("nav.yourAccount")}
+            </Link>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item className={clsx(item, "text-bad")} onSelect={signOut}>
+            <LogOut size={16} aria-hidden /> {t("nav.signOut")}
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   );
 }

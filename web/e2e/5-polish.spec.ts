@@ -53,7 +53,8 @@ test("admin adds a user who turns on two-factor sign-in", async ({ page, browser
   // Then sees no admin tabs, and enrols an authenticator.
   await expect(other.getByRole("heading", { name: "Overview" })).toBeVisible();
   await other.goto("/settings");
-  await expect(other.getByRole("tab", { name: "Users" })).toHaveCount(0);
+  await expect(other.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Users" })).toHaveCount(0);
+  await expect(other.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Security" })).toHaveCount(0);
   await other.getByRole("button", { name: "Turn on" }).click();
   const secret = (await other.locator("p.break-all.font-mono").innerText()).replace(/ /g, "");
   const step = Math.floor(Date.now() / 30000);

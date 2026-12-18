@@ -266,3 +266,28 @@ func (c *Client) Events(ctx context.Context, fn func(Event)) error {
 		fn(ev)
 	}
 }
+
+// DiskUsage is a subset of GET /system/df.
+type DiskUsage struct {
+	LayersSize int64 `json:"LayersSize"`
+	Images     []struct {
+		Size       int64 `json:"Size"`
+		SharedSize int64 `json:"SharedSize"`
+		Containers int64 `json:"Containers"`
+	} `json:"Images"`
+	Containers []struct {
+		SizeRw int64 `json:"SizeRw"`
+	} `json:"Containers"`
+	BuildCache []struct {
+		Size   int64 `json:"Size"`
+		InUse  bool  `json:"InUse"`
+		Shared bool  `json:"Shared"`
+	} `json:"BuildCache"`
+}
+
+// DiskUsage asks the daemon how much space images, containers and the build
+// cache take. Volumes are left out: sizing them can take minutes.
+func (c *Client) DiskUsage(ctx context.Context) (DiskUsage, error) {
+	var du DiskUsage
+	return du, c.getJSON(ctx, "/system/df?type=image&type=container&type=build-cache", &du)
+}

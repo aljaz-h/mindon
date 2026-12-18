@@ -21,11 +21,13 @@ type Collector struct {
 	docker *dockerapi.Client // nil when no Docker socket is visible
 	log    *slog.Logger
 
-	host    hostState
-	mu      sync.Mutex
-	prev    map[string]containerPrev
-	inspect map[string]inspectEntry
-	images  map[string]imageEntry
+	host     hostState
+	detail   detailState
+	dockerDF dockerDiskCache
+	mu       sync.Mutex
+	prev     map[string]containerPrev
+	inspect  map[string]inspectEntry
+	images   map[string]imageEntry
 }
 
 // NewCollector creates a collector. Docker metrics are enabled when a socket

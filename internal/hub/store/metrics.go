@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aljaz-h/mindon/internal/protocol"
@@ -18,9 +21,9 @@ func (s *Store) SaveHostMetrics(ctx context.Context, systemID string, ts int64, 
 		total += d.Total
 	}
 	return s.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO metrics_host_raw (system_id, ts, cpu, mem_used, mem_total, swap, disk_read, disk_write, net_rx, net_tx, temp_max, disk_used, disk_total)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			systemID, ts, m.CPU, int64(m.MemUsed), int64(m.MemTotal), int64(m.SwapUsed), m.DiskRead, m.DiskWrite, m.NetRx, m.NetTx, m.TempMax, int64(used), int64(total))
+		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO metrics_host_raw (system_id, ts, cpu, mem_used, mem_total, swap, disk_read, disk_write, net_rx, net_tx, temp_max, disk_used, disk_total, mem_cache)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			systemID, ts, m.CPU, int64(m.MemUsed), int64(m.MemTotal), int64(m.SwapUsed), m.DiskRead, m.DiskWrite, m.NetRx, m.NetTx, m.TempMax, int64(used), int64(total), int64(m.MemCache))
 		if err != nil {
 			return fmt.Errorf("insert host metrics: %w", err)
 		}
@@ -87,7 +90,7 @@ const (
 
 const hostRollupSelect = `SELECT system_id, (ts / %[1]d) * %[1]d AS b,
 	avg(cpu), max(%[2]s), avg(mem_used), max(%[3]s), max(mem_total), avg(swap), avg(disk_read), avg(disk_write),
-	avg(net_rx), avg(net_tx), max(temp_max), avg(disk_used), max(disk_total)
+	avg(net_rx), avg(net_tx), max(temp_max), avg(disk_used), max(disk_total), avg(mem_cache)
 	FROM %[4]s WHERE ts >= ? AND ts < ? GROUP BY system_id, b`
 
 const containerRollupSelect = `SELECT container_id, (ts / %[1]d) * %[1]d AS b,
@@ -107,6 +110,9 @@ func (s *Store) Rollup(ctx context.Context, at time.Time) error {
 		"metrics_host_1m", "metrics_host_1h", "cpu_max", "mem_max",
 		"metrics_container_1m", "metrics_container_1h", "cpu_max", "mem_max"); err != nil {
 		return fmt.Errorf("1h rollup: %w", err)
+	}
+	if err := s.rollupDetail(ctx, (nowMs/hourMs)*hourMs); err != nil {
+		return fmt.Errorf("detail rollup: %w", err)
 	}
 	return nil
 }
@@ -156,6 +162,8 @@ func (s *Store) Prune(ctx context.Context, at time.Time, r Retention) error {
 		{`DELETE FROM metrics_container_1m WHERE ts < ?`, n - r.Minute.Milliseconds()},
 		{`DELETE FROM metrics_host_1h WHERE ts < ?`, n - r.Hour.Milliseconds()},
 		{`DELETE FROM metrics_container_1h WHERE ts < ?`, n - r.Hour.Milliseconds()},
+		{`DELETE FROM metrics_detail_1m WHERE ts < ?`, n - r.Minute.Milliseconds()},
+		{`DELETE FROM metrics_detail_1h WHERE ts < ?`, n - r.Hour.Milliseconds()},
 		{`DELETE FROM events WHERE ts < ?`, n - r.Events.Milliseconds()},
 		{`DELETE FROM sessions WHERE expires_at < ?`, n},
 		{`DELETE FROM systems WHERE status = 'pending' AND id IN (SELECT system_id FROM enrollment_tokens WHERE used_at IS NULL AND expires_at < ?)`, n},
@@ -200,12 +208,13 @@ type HostSeries struct {
 	Temp      []*float64 `json:"temp"`
 	DiskUsed  []float64  `json:"diskUsed"`
 	DiskTotal []float64  `json:"diskTotal"`
+	MemCache  []float64  `json:"memCache"`
 }
 
 // HostSeries returns host metrics for a range ending at `at`.
 func (s *Store) HostSeries(ctx context.Context, systemID string, r Range, at time.Time) (HostSeries, error) {
 	out := HostSeries{TS: []int64{}, CPU: []float64{}, MemUsed: []float64{}, MemTotal: []float64{}, DiskRead: []float64{}, DiskWrite: []float64{},
-		NetRx: []float64{}, NetTx: []float64{}, Temp: []*float64{}, DiskUsed: []float64{}, DiskTotal: []float64{}}
+		NetRx: []float64{}, NetTx: []float64{}, Temp: []*float64{}, DiskUsed: []float64{}, DiskTotal: []float64{}, MemCache: []float64{}}
 	from := at.Add(-r.Span).UnixMilli()
 	table := "metrics_host_" + r.Table
 	bucket := r.BucketMs
@@ -213,7 +222,7 @@ func (s *Store) HostSeries(ctx context.Context, systemID string, r Range, at tim
 		bucket = 1
 	}
 	q := fmt.Sprintf(`SELECT (ts / %[1]d) * %[1]d AS b, avg(cpu), avg(mem_used), max(mem_total), avg(disk_read), avg(disk_write),
-		avg(net_rx), avg(net_tx), max(temp_max), avg(disk_used), max(disk_total)
+		avg(net_rx), avg(net_tx), max(temp_max), avg(disk_used), max(disk_total), coalesce(avg(mem_cache), 0)
 		FROM %[2]s WHERE system_id = ? AND ts >= ? GROUP BY b ORDER BY b`, bucket, table)
 	if err := s.appendHost(ctx, &out, q, systemID, from); err != nil {
 		return out, err
@@ -226,7 +235,7 @@ func (s *Store) HostSeries(ctx context.Context, systemID string, r Range, at tim
 			tail = out.TS[n-1] + bucket
 		}
 		q := fmt.Sprintf(`SELECT (ts / %[1]d) * %[1]d AS b, avg(cpu), avg(mem_used), max(mem_total), avg(disk_read), avg(disk_write),
-			avg(net_rx), avg(net_tx), max(temp_max), avg(disk_used), max(disk_total)
+			avg(net_rx), avg(net_tx), max(temp_max), avg(disk_used), max(disk_total), coalesce(avg(mem_cache), 0)
 			FROM %[2]s WHERE system_id = ? AND ts >= ? GROUP BY b ORDER BY b`, bucket, finer)
 		if err := s.appendHost(ctx, &out, q, systemID, tail); err != nil {
 			return out, err
@@ -243,9 +252,9 @@ func (s *Store) appendHost(ctx context.Context, out *HostSeries, q, systemID str
 	defer rows.Close()
 	for rows.Next() {
 		var ts int64
-		var cpu, mu, mt, dr, dw, rx, tx, du, dt float64
+		var cpu, mu, mt, dr, dw, rx, tx, du, dt, mc float64
 		var temp sql.NullFloat64
-		if err := rows.Scan(&ts, &cpu, &mu, &mt, &dr, &dw, &rx, &tx, &temp, &du, &dt); err != nil {
+		if err := rows.Scan(&ts, &cpu, &mu, &mt, &dr, &dw, &rx, &tx, &temp, &du, &dt, &mc); err != nil {
 			return err
 		}
 		out.TS = append(out.TS, ts)
@@ -264,6 +273,7 @@ func (s *Store) appendHost(ctx context.Context, out *HostSeries, q, systemID str
 		}
 		out.DiskUsed = append(out.DiskUsed, du)
 		out.DiskTotal = append(out.DiskTotal, dt)
+		out.MemCache = append(out.MemCache, mc)
 	}
 	return rows.Err()
 }
@@ -374,4 +384,110 @@ func (s *Store) ContainerWindow(ctx context.Context, containerID int64, from, to
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// SystemContainerSeries is every container of one system on a shared time
+// axis, for stacked "all containers" charts. A container with no sample in a
+// bucket has null there.
+type SystemContainerSeries struct {
+	TS         []int64          `json:"ts"`
+	Containers []ContainerTrack `json:"containers"`
+}
+
+// ContainerTrack is one container's CPU (percent), memory (bytes) and
+// network traffic (bytes per second, in and out together).
+type ContainerTrack struct {
+	ID   int64      `json:"id"`
+	Name string     `json:"name"`
+	CPU  []*float64 `json:"cpu"`
+	Mem  []*float64 `json:"mem"`
+	Net  []*float64 `json:"net"`
+}
+
+// stackBuckets are the bucket sizes stacked charts may use; the smallest that
+// keeps a range at or under about 300 points is picked, so 80 containers stay
+// a small response.
+var stackBuckets = []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute,
+	10 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 3 * time.Hour, 6 * time.Hour}
+
+func stackBucket(r Range) int64 {
+	b := stackBuckets[len(stackBuckets)-1]
+	for _, c := range stackBuckets {
+		if r.Span/c <= 300 {
+			b = c
+			break
+		}
+	}
+	return max(b.Milliseconds(), r.BucketMs)
+}
+
+// SystemContainerSeries returns CPU and memory of all containers of a system
+// for a range ending at `at`.
+func (s *Store) SystemContainerSeries(ctx context.Context, systemID string, r Range, at time.Time) (SystemContainerSeries, error) {
+	out := SystemContainerSeries{TS: []int64{}, Containers: []ContainerTrack{}}
+	bucket := stackBucket(r)
+	from := at.Add(-r.Span).UnixMilli()
+	type cell struct{ cpu, mem, net float64 }
+	cells := map[int64]map[int64]cell{} // bucket → container → value
+	names := map[int64]string{}
+	read := func(table string, since int64) (int64, error) {
+		q := fmt.Sprintf(`SELECT m.container_id, c.name, (m.ts / %[1]d) * %[1]d AS b, avg(m.cpu), avg(m.mem), avg(m.net_rx + m.net_tx)
+			FROM metrics_container_%[2]s m JOIN containers c ON c.id = m.container_id
+			WHERE c.system_id = ? AND m.ts >= ? GROUP BY m.container_id, b`, bucket, table)
+		rows, err := s.R.QueryContext(ctx, q, systemID, since)
+		if err != nil {
+			return 0, fmt.Errorf("system container series: %w", err)
+		}
+		defer rows.Close()
+		last := int64(0)
+		for rows.Next() {
+			var id, b int64
+			var name string
+			var cpu, mem, net float64
+			if err := rows.Scan(&id, &name, &b, &cpu, &mem, &net); err != nil {
+				return 0, err
+			}
+			if cells[b] == nil {
+				cells[b] = map[int64]cell{}
+			}
+			cells[b][id] = cell{cpu, mem, net}
+			names[id] = name
+			last = max(last, b)
+		}
+		return last, rows.Err()
+	}
+	last, err := read(r.Table, from)
+	if err != nil {
+		return out, err
+	}
+	// Rolled-up tables lag behind; fill the tail from the next finer table.
+	if finer := map[string]string{"1m": "raw", "1h": "1m"}[r.Table]; finer != "" {
+		tail := from
+		if last > 0 {
+			tail = last + bucket
+		}
+		if _, err := read(finer, tail); err != nil {
+			return out, err
+		}
+	}
+	for b := range cells {
+		out.TS = append(out.TS, b)
+	}
+	slices.Sort(out.TS)
+	ids := make([]int64, 0, len(names))
+	for id := range names {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b int64) int { return strings.Compare(names[a], names[b]) })
+	for _, id := range ids {
+		t := ContainerTrack{ID: id, Name: names[id], CPU: make([]*float64, len(out.TS)), Mem: make([]*float64, len(out.TS)), Net: make([]*float64, len(out.TS))}
+		for i, b := range out.TS {
+			if c, ok := cells[b][id]; ok {
+				cpu, mem, net := math.Round(c.cpu*100)/100, math.Round(c.mem), math.Round(c.net)
+				t.CPU[i], t.Mem[i], t.Net[i] = &cpu, &mem, &net
+			}
+		}
+		out.Containers = append(out.Containers, t)
+	}
+	return out, nil
 }

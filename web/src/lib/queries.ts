@@ -23,6 +23,10 @@ import type {
   ContainerDetail,
   ContainerRow,
   HostSeries,
+  SystemContainerSeries,
+  ContainerSeries,
+  DetailGroup,
+  DetailSeries,
   LatencyPoint,
   LogAlert,
   LogSettings,
@@ -51,6 +55,8 @@ export const keys = {
   systems: ["systems"] as const,
   system: (id: string) => ["system", id] as const,
   metrics: (id: string, range: RangeName) => ["metrics", id, range] as const,
+  containerMetrics: (id: string, range: RangeName) => ["container-metrics", id, range] as const,
+  detail: (id: string, group: DetailGroup, range: RangeName) => ["detail", id, group, range] as const,
   containers: ["containers"] as const,
   container: (id: number) => ["container", id] as const,
   logSettings: ["logSettings"] as const,
@@ -129,6 +135,39 @@ export const useHostSeries = (id: string, range: RangeName) =>
     queryFn: () => api<HostSeries>(`/api/systems/${encodeURIComponent(id)}/metrics?range=${range}`),
     refetchInterval: range === "1h" ? false : 60_000,
     placeholderData: (prev) => prev,
+  });
+
+// Every container's CPU and memory on a server: refreshed every 30 s (it is
+// heavier than the host series, so not patched live).
+export const useSystemContainerSeries = (id: string, range: RangeName, enabled = true) =>
+  useQuery({
+    queryKey: keys.containerMetrics(id, range),
+    queryFn: () => api<SystemContainerSeries>(`/api/systems/${encodeURIComponent(id)}/container-metrics?range=${range}`),
+    refetchInterval: range === "1h" ? 30_000 : 60_000,
+    placeholderData: (prev) => prev,
+    enabled,
+  });
+
+// One container's last hour, for hover cards and the log header: refreshed
+// every 30 s while shown.
+export const useContainerSeries = (id: number | null, enabled = true) =>
+  useQuery({
+    queryKey: ["container-series", id, "1h"] as const,
+    queryFn: () => api<ContainerSeries>(`/api/containers/${id}/metrics?range=1h`),
+    refetchInterval: 30_000,
+    staleTime: 20_000,
+    enabled: enabled && !!id,
+  });
+
+// Detail series (CPU states and cores, disks, filesystems, interfaces): one
+// sample a minute, so refreshed every minute.
+export const useSystemDetail = (id: string, group: DetailGroup, range: RangeName, enabled = true) =>
+  useQuery({
+    queryKey: keys.detail(id, group, range),
+    queryFn: () => api<DetailSeries>(`/api/systems/${encodeURIComponent(id)}/detail?group=${group}&range=${range}`),
+    refetchInterval: 60_000,
+    placeholderData: (prev) => prev,
+    enabled,
   });
 
 export function useUsers(enabled = true) {

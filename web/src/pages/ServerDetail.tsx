@@ -8,13 +8,15 @@ import { type ReactNode, useMemo, useState } from "react";
 import { canEdit, canManage, useMe } from "../components/auth";
 import { Switch } from "../components/Modal";
 import { ChartCard } from "../components/ChartCard";
+import { rainbow } from "../components/TimeChart";
+import { DetailSheet, type DetailKind } from "../components/server/DetailSheet";
 import { PageHeader } from "../components/PageHeader";
 import { Button, Card, CardHeader, Chip, EmptyState, ErrorBox, Pill, Skeleton } from "../components/ui";
 import { api } from "../lib/api";
 import { bytes, level, longDuration, pct, percentOf, rate, shortDuration, shortKernel, shortOS, timeAgo } from "../lib/format";
 import { useNow, useStored } from "../lib/hooks";
 import { isCrashLooping } from "../lib/live";
-import { keys, useHostSeries, useLogSettings, useSystem } from "../lib/queries";
+import { keys, useHostSeries, useLogSettings, useSystem, useSystemContainerSeries, useSystemDetail } from "../lib/queries";
 import type { HostSeries, LiveContainer, RangeName, SystemDetail } from "../lib/types";
 import { EventFeed } from "./Overview";
 
@@ -76,20 +78,18 @@ function Chips({ d }: { d: SystemDetail }) {
   );
 }
 
-function sum(a: number[], b: number[]) {
-  return a.map((v, i) => v + (b[i] ?? 0));
-}
-
 function Charts({ d, series, range, loading }: { d: SystemDetail; series: HostSeries | undefined; range: RangeName; loading: boolean }) {
   const s = series;
   const derived = useMemo(() => {
     if (!s) return null;
+    const cache = s.memCache ?? [];
     return {
       memPct: s.memUsed.map((u, i) => percentOf(u, s.memTotal[i])),
-      io: sum(s.diskRead, s.diskWrite),
-      net: sum(s.netRx, s.netTx),
       diskPct: s.diskUsed.map((u, i) => percentOf(u, s.diskTotal[i])),
       tempMax: s.temp.reduce<number | null>((m, v) => (v != null && (m == null || v > m) ? v : m), null),
+      hasCache: cache.some((v) => v > 0),
+      memTop: Math.max(0, ...s.memTotal),
+      diskTop: Math.max(0, ...s.diskTotal),
     };
   }, [s]);
   const h = d.status === "online" ? d.host : null;
@@ -101,69 +101,173 @@ function Charts({ d, series, range, loading }: { d: SystemDetail; series: HostSe
   const mounts = (d.disks ?? []).map((x) => x.mount);
   const mountText = mounts.length <= 2 ? mounts.join(" and ") : `${mounts.length} filesystems`;
   const common = { ts, rangeLabel: range, loading: loading && !s };
+  const hasContainers = (d.containerList ?? []).length > 0;
+  const [detail, setDetail] = useState<DetailKind | null>(null);
+  const fs = useSystemDetail(d.id, "fs", range);
+  const mounts2 = useMemo(() => {
+    const out = new Set<string>();
+    for (const k of Object.keys(fs.data?.series ?? {})) if (k.startsWith("fs|")) out.add(k.split("|")[1]);
+    return [...out].sort();
+  }, [fs.data]);
+
+  const memSeries = s
+    ? [
+        { label: "Used", color: memAlert ? "#f87171" : "#a78bfa", values: s.memUsed },
+        ...(derived?.hasCache ? [{ label: "Cache / buffers", color: "#5b5390", values: s.memCache ?? [] }] : []),
+      ]
+    : [];
 
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
       <ChartCard
         {...common}
         title="CPU usage"
+        onDetails={() => setDetail("cpu")}
         subtitle={d.cores ? `Average across ${d.cores} cores` : "All cores"}
-        values={s?.cpu ?? []}
-        color="#60a5fa"
-        range={[0, 100]}
+        series={[{ label: "CPU", color: "#60a5fa", values: s?.cpu ?? [] }]}
         current={h?.cpu ?? s?.cpu.at(-1)}
         format={(v) => pct(v)}
       />
+      {hasContainers && <ContainerChart systemId={d.id} range={range} kind="cpu" />}
       <ChartCard
         {...common}
         title="Memory"
-        subtitle={h ? `${bytes(h.memUsed)} of ${bytes(h.memTotal)} used` : "Used memory"}
-        values={derived?.memPct ?? []}
-        color={memAlert ? "#f87171" : "#a78bfa"}
+        subtitle={h ? `${bytes(h.memUsed)} used of ${bytes(h.memTotal)}${h.memCache ? ` · ${bytes(h.memCache)} cache` : ""}` : "Used memory"}
+        series={memSeries}
+        stacked
+        total={derived?.hasCache}
         valueClass={memAlert ? "text-bad" : undefined}
-        range={[0, 100]}
+        range={derived?.memTop ? [0, derived.memTop] : "auto"}
         current={memPct}
-        format={(v) => pct(v)}
+        formatCurrent={(v) => pct(v)}
+        format={(v) => bytes(v)}
       />
+      {hasContainers && <ContainerChart systemId={d.id} range={range} kind="mem" />}
       <ChartCard
         {...common}
         title="Disk I/O"
-        subtitle="Read and write, all devices"
-        values={derived?.io ?? []}
-        color="#a78bfa"
-        current={h ? h.diskRead + h.diskWrite : derived?.io.at(-1)}
+        onDetails={() => setDetail("disk")}
+        subtitle="All devices"
+        series={[
+          { label: "Read", color: "#a78bfa", values: s?.diskRead ?? [] },
+          { label: "Write", color: "#fb923c", values: s?.diskWrite ?? [] },
+        ]}
+        total
+        current={h ? h.diskRead + h.diskWrite : s ? (s.diskRead.at(-1) ?? 0) + (s.diskWrite.at(-1) ?? 0) : null}
         format={rate}
       />
       <ChartCard
         {...common}
         title="Network"
-        subtitle="All interfaces · in and out"
-        values={derived?.net ?? []}
-        color="#2dd4bf"
-        current={h ? h.netRx + h.netTx : derived?.net.at(-1)}
+        onDetails={() => setDetail("net")}
+        subtitle="All interfaces"
+        series={[
+          { label: "Received", color: "#2dd4bf", values: s?.netRx ?? [] },
+          { label: "Sent", color: "#f472b6", values: s?.netTx ?? [] },
+        ]}
+        total
+        current={h ? h.netRx + h.netTx : s ? (s.netRx.at(-1) ?? 0) + (s.netTx.at(-1) ?? 0) : null}
         format={rate}
       />
+      {hasContainers && <ContainerChart systemId={d.id} range={range} kind="net" />}
       <ChartCard
         {...common}
         title="Temperature"
         subtitle={derived?.tempMax != null ? `Hottest sensor · max ${Math.round(derived.tempMax)}°C` : "Hottest sensor"}
-        values={s?.temp ?? []}
-        color="#fbbf24"
+        series={[{ label: "Hottest sensor", color: "#fbbf24", values: s?.temp ?? [] }]}
         current={h?.tempMax ?? s?.temp.at(-1) ?? null}
         format={(v) => `${Math.round(v)}°C`}
         empty="No temperature sensors found on this machine"
       />
-      <ChartCard
-        {...common}
-        title="Disk usage"
-        subtitle={diskTotal ? `${mountText} · ${bytes(diskUsed)} of ${bytes(diskTotal)}` : "All filesystems"}
-        values={derived?.diskPct ?? []}
-        color="#93c5fd"
-        range={[0, 100]}
-        current={diskTotal ? percentOf(diskUsed, diskTotal) : derived?.diskPct.at(-1)}
-        format={(v) => pct(v)}
-      />
+      {mounts2.length > 0 && fs.data
+        ? mounts2.map((m) => {
+            const used = fs.data!.series[`fs|${m}|used`] ?? [];
+            const total = Math.max(0, ...(fs.data!.series[`fs|${m}|total`] ?? []).map((v) => v ?? 0));
+            const live = (d.disks ?? []).find((x) => x.mount === m);
+            return (
+              <ChartCard
+                key={m}
+                ts={fs.data!.ts}
+                rangeLabel={range}
+                title={mounts2.length > 1 ? `Disk usage · ${m}` : "Disk usage"}
+                subtitle={live ? `${bytes(live.used)} of ${bytes(live.total)} used` : m}
+                series={[{ label: m, color: "#93c5fd", values: used }]}
+                range={total ? [0, total] : "auto"}
+                current={live ? percentOf(live.used, live.total) : null}
+                formatCurrent={(v) => pct(v)}
+                format={(v) => bytes(v)}
+              />
+            );
+          })
+        : (
+          <ChartCard
+            {...common}
+            title="Disk usage"
+            subtitle={diskTotal ? `${mountText} · ${bytes(diskUsed)} of ${bytes(diskTotal)}` : "All filesystems"}
+            series={[{ label: "Used", color: "#93c5fd", values: s?.diskUsed ?? [] }]}
+            range={derived?.diskTop ? [0, derived.diskTop] : "auto"}
+            current={diskTotal ? percentOf(diskUsed, diskTotal) : derived?.diskPct.at(-1)}
+            formatCurrent={(v) => pct(v)}
+            format={(v) => bytes(v)}
+          />
+        )}
+      <DetailSheet key={detail ?? "none"} systemId={d.id} kind={detail} range={range} onClose={() => setDetail(null)} />
     </div>
+  );
+}
+
+/** Every container's CPU or memory stacked, biggest on top, with a filter. */
+function ContainerChart({ systemId, range, kind }: { systemId: string; range: RangeName; kind: "cpu" | "mem" | "net" }) {
+  const q = useSystemContainerSeries(systemId, range);
+  const [filter, setFilter] = useState("");
+  const { series, totalNow } = useMemo(() => {
+    const list = (q.data?.containers ?? [])
+      .filter((c) => !filter || c.name.toLowerCase().includes(filter.toLowerCase()))
+      .map((c) => {
+        const values = kind === "cpu" ? c.cpu : kind === "mem" ? c.mem : (c.net ?? []);
+        let sum = 0;
+        let n = 0;
+        for (const v of values) if (v != null) (sum += v), n++;
+        return { name: c.name, values, avg: n ? sum / n : 0 };
+      })
+      .filter((c) => c.avg > 0)
+      // Smallest at the bottom, so the busiest sit on top.
+      .sort((a, b) => a.avg - b.avg);
+    const colors = rainbow(list.length);
+    const out = list.map((c, i) => ({ label: c.name, color: colors[list.length - 1 - i], values: c.values }));
+    const last = out.reduce((n, sr) => n + (sr.values.at(-1) ?? 0), 0);
+    return { series: out, totalNow: last };
+  }, [q.data, filter, kind]);
+  const title = kind === "cpu" ? "Docker CPU" : kind === "mem" ? "Docker memory" : "Docker network I/O";
+  return (
+    <ChartCard
+      title={title}
+      subtitle={
+        kind === "cpu" ? `All containers · ${pct(totalNow, 1)} now` : kind === "mem" ? `All containers · ${bytes(totalNow)} now` : `All containers, in and out · ${rate(totalNow)} now`
+      }
+      ts={q.data?.ts ?? []}
+      series={series}
+      stacked
+      total
+      rangeLabel={range}
+      loading={q.isLoading}
+      format={kind === "cpu" ? (v) => pct(v, v < 10 ? 1 : 0) : kind === "mem" ? (v) => bytes(v) : rate}
+      empty={filter ? `No container matches “${filter}”` : "No container data for this range yet"}
+      right={
+        <>
+          <label htmlFor={`filter-${kind}`} className="sr-only">
+            Filter {title} by container
+          </label>
+          <input
+            id={`filter-${kind}`}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter…"
+            className="h-9 w-32 shrink-0 rounded-lg border border-border bg-input px-3 text-sm outline-none placeholder:text-[#71717a] focus:border-accent sm:w-40"
+          />
+        </>
+      }
+    />
   );
 }
 
@@ -248,7 +352,7 @@ function ContainersCard({ d, now }: { d: SystemDetail; now: number }) {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] border-collapse">
             <thead>
-              <tr>
+              <tr className="whitespace-nowrap">
                 {head("name", "Name")}
                 {head(null, "Image")}
                 {head(null, "Status")}
@@ -260,7 +364,7 @@ function ContainersCard({ d, now }: { d: SystemDetail; now: number }) {
             </thead>
             <tbody>
               {list.map((c) => (
-                <tr key={c.id || c.name} className="border-t border-divider hover:bg-card-hover">
+                <tr key={c.id || c.name} className="whitespace-nowrap border-t border-divider hover:bg-card-hover">
                   <td className="px-5 py-4 font-mono text-[15px] font-semibold">
                     {c.id ? (
                       <Link to="/logs" search={{ c: String(c.id) }} className="hover:underline" title={`Logs of ${c.name}`}>

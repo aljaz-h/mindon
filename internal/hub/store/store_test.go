@@ -88,7 +88,7 @@ func TestRollupAndSeries(t *testing.T) {
 		if i%2 == 1 {
 			cpu = 30
 		}
-		m := protocol.HostMetrics{CPU: cpu, MemUsed: 100, MemTotal: 200, Disks: []protocol.DiskUsage{{Device: "sda", Mount: "/", Total: 10, Used: 5}}}
+		m := protocol.HostMetrics{CPU: cpu, MemUsed: 100, MemTotal: 200, MemCache: 40, Disks: []protocol.DiskUsage{{Device: "sda", Mount: "/", Total: 10, Used: 5}}}
 		if err := s.SaveHostMetrics(ctx, "local", ts, m); err != nil {
 			t.Fatal(err)
 		}
@@ -129,6 +129,24 @@ func TestRollupAndSeries(t *testing.T) {
 		}
 		if len(series.TS) != want {
 			t.Errorf("%s: %d points, want %d", name, len(series.TS), want)
+		}
+		if len(series.MemCache) != len(series.TS) || series.MemCache[0] != 40 {
+			t.Errorf("%s: memCache %v", name, series.MemCache[:min(3, len(series.MemCache))])
+		}
+	}
+
+	// All containers of the server on one time axis, each bucket filled.
+	for name, wantPts := range map[string]int{"24h": 24, "7d": 2} {
+		cs, err := s.SystemContainerSeries(ctx, "local", Ranges[name], time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cs.TS) != wantPts || len(cs.Containers) != 1 || cs.Containers[0].Name != "api" {
+			t.Fatalf("%s: %d points, containers %+v", name, len(cs.TS), cs.Containers)
+		}
+		c := cs.Containers[0]
+		if len(c.CPU) != len(cs.TS) || c.CPU[0] == nil || *c.CPU[0] != 20 || *c.Mem[0] != 50 {
+			t.Fatalf("%s: first point cpu=%v mem=%v", name, c.CPU[0], c.Mem[0])
 		}
 	}
 

@@ -222,7 +222,14 @@ func (d *Demo) seed(ctx context.Context, ps []*profile) error {
 		if err := d.backfill(ctx, p, now); err != nil {
 			return err
 		}
-		if _, err := d.st.SaveContainerMetrics(ctx, p.id, now.UnixMilli(), p.containerSample(now, nil)); err != nil {
+		if err := d.backfillDetail(ctx, p, now); err != nil {
+			return err
+		}
+		ids, err := d.st.SaveContainerMetrics(ctx, p.id, now.UnixMilli(), p.containerSample(now, nil))
+		if err != nil {
+			return err
+		}
+		if err := d.backfillContainers(ctx, p, ids, now); err != nil {
 			return err
 		}
 		if p.name == "nas-01" {
@@ -268,6 +275,7 @@ func (p *profile) hello() protocol.Hello {
 		Features: []string{protocol.FeatureLogs, protocol.FeatureActions, protocol.FeatureExec}, SystemInfo: protocol.SystemInfo{
 			Hostname: p.name, OS: p.os, Kernel: p.kern, Arch: "amd64", CPUModel: p.cpuModel, Cores: p.cores,
 			RAMBytes: uint64(p.ramGB * gb), IP: p.ip, BootTime: time.Now().Add(-time.Duration(p.upDays*24) * time.Hour).Unix(), HasDocker: true,
+			DockerVersion: "27.3.1",
 		}}
 }
 
@@ -303,6 +311,7 @@ func (p *profile) sample(t, now time.Time) protocol.HostMetrics {
 		CPU:       clamp(p.cpu+wave(p.id+"c", t, p.cpu*0.45+4), 0.5, 100),
 		MemUsed:   uint64(mem * ram),
 		MemTotal:  uint64(ram),
+		MemCache:  uint64(clamp(1-mem-0.08, 0, 1) * ram * (0.7 + wave(p.id+"mc", t, 0.05))),
 		SwapTotal: 2 * gb,
 		SwapUsed:  uint64(gb / 10),
 		DiskRead:  math.Max(0, (p.rx*2+15)*mb*(1+wave(p.id+"dr", t, 0.6))),
@@ -319,7 +328,56 @@ func (p *profile) sample(t, now time.Time) protocol.HostMetrics {
 		v := p.temp + wave(p.id+"t", t, 5)
 		m.TempMax = &v
 	}
+	if p.diskGB >= 1000 {
+		// Big boxes get a second filesystem for the per-filesystem charts.
+		m.Disks = append(m.Disks, protocol.DiskUsage{Device: "/dev/sdb1", Mount: "/mnt/data", FSType: "ext4",
+			Total: uint64(p.diskGB * 2 * gb), Used: uint64(clamp(0.61+wave(p.id+"d2", t, 0.003), 0, 1) * p.diskGB * 2 * gb)})
+	}
+	m.Detail = p.detail(t, m)
+	g := func(n float64) int64 { return int64(n * gb) }
+	m.Docker = &protocol.DockerDisk{Images: g(9.4), ImagesReclaimable: g(3.1), Containers: g(0.6), BuildCache: g(2.4), BuildCacheReclaimable: g(2.4), At: t.UnixMilli()}
 	return m
+}
+
+// detail fakes the finer series an agent sends, consistent with the sample:
+// CPU states that add up to 100, cores around the average, one disk, the
+// filesystems and one interface with ever-growing totals.
+func (p *profile) detail(t time.Time, m protocol.HostMetrics) map[string]float64 {
+	d := map[string]float64{}
+	busy := m.CPU
+	steal := 0.0
+	if p.name == "vps-fra-1" {
+		steal = clamp(1.5+wave(p.id+"st", t, 1), 0, 5)
+	}
+	parts := map[string]float64{"user": 0.62, "system": 0.22, "iowait": 0.06, "softirq": 0.05, "irq": 0.02, "nice": 0.03}
+	for k, f := range parts {
+		d["cpu|"+k] = busy * f
+	}
+	d["cpu|steal"] = steal
+	d["cpu|other"] = 0
+	d["cpu|idle"] = math.Max(0, 100-busy-steal)
+	for i := 0; i < min(p.cores, 16); i++ {
+		d[fmt.Sprintf("core|%d", i)] = clamp(busy+wave(fmt.Sprintf("%s-core%d", p.id, i), t, 12), 0, 100)
+	}
+	disk := "sda"
+	io := m.DiskRead + m.DiskWrite
+	d["disk|"+disk+"|read"] = m.DiskRead
+	d["disk|"+disk+"|write"] = m.DiskWrite
+	d["disk|"+disk+"|util"] = clamp(io/(180*mb)*100, 0, 100)
+	d["disk|"+disk+"|rtime"] = m.DiskRead / (220 * mb) * 100
+	d["disk|"+disk+"|wtime"] = m.DiskWrite / (90 * mb) * 100
+	d["disk|"+disk+"|queue"] = io / (400 * mb)
+	d["disk|"+disk+"|await"] = clamp(3+wave(p.id+"aw", t, 2), 0.5, 20)
+	for _, fs := range m.Disks {
+		d["fs|"+fs.Mount+"|used"] = float64(fs.Used)
+		d["fs|"+fs.Mount+"|total"] = float64(fs.Total)
+	}
+	since := float64(t.Unix() - 1_780_000_000)
+	d["net|eth0|rx"] = m.NetRx
+	d["net|eth0|tx"] = m.NetTx
+	d["net|eth0|rxTotal"] = 4e11 + since*p.rx*mb
+	d["net|eth0|txTotal"] = 1e11 + since*p.tx*mb
+	return d
 }
 
 func (p *profile) containerSample(t time.Time, updated func(system, name string) bool) protocol.ContainerMetrics {
@@ -396,11 +454,11 @@ func (d *Demo) backfill(ctx context.Context, p *profile, now time.Time) error {
 		for _, lv := range levels {
 			var q string
 			if lv.max {
-				q = `INSERT OR REPLACE INTO ` + lv.table + ` (system_id, ts, cpu, cpu_max, mem_used, mem_max, mem_total, swap, disk_read, disk_write, net_rx, net_tx, temp_max, disk_used, disk_total)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+				q = `INSERT OR REPLACE INTO ` + lv.table + ` (system_id, ts, cpu, cpu_max, mem_used, mem_max, mem_total, swap, disk_read, disk_write, net_rx, net_tx, temp_max, disk_used, disk_total, mem_cache)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 			} else {
-				q = `INSERT OR REPLACE INTO metrics_host_raw (system_id, ts, cpu, mem_used, mem_total, swap, disk_read, disk_write, net_rx, net_tx, temp_max, disk_used, disk_total)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+				q = `INSERT OR REPLACE INTO metrics_host_raw (system_id, ts, cpu, mem_used, mem_total, swap, disk_read, disk_write, net_rx, net_tx, temp_max, disk_used, disk_total, mem_cache)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 			}
 			stmt, err := tx.PrepareContext(ctx, q)
 			if err != nil {
@@ -411,14 +469,81 @@ func (d *Demo) backfill(ctx context.Context, p *profile, now time.Time) error {
 				du, dt := int64(m.Disks[0].Used), int64(m.Disks[0].Total)
 				if lv.max {
 					_, err = stmt.ExecContext(ctx, p.id, t.UnixMilli(), m.CPU, math.Min(100, m.CPU*1.4), int64(m.MemUsed), int64(float64(m.MemUsed)*1.02), int64(m.MemTotal), int64(m.SwapUsed),
-						m.DiskRead, m.DiskWrite, m.NetRx, m.NetTx, m.TempMax, du, dt)
+						m.DiskRead, m.DiskWrite, m.NetRx, m.NetTx, m.TempMax, du, dt, int64(m.MemCache))
 				} else {
 					_, err = stmt.ExecContext(ctx, p.id, t.UnixMilli(), m.CPU, int64(m.MemUsed), int64(m.MemTotal), int64(m.SwapUsed),
-						m.DiskRead, m.DiskWrite, m.NetRx, m.NetTx, m.TempMax, du, dt)
+						m.DiskRead, m.DiskWrite, m.NetRx, m.NetTx, m.TempMax, du, dt, int64(m.MemCache))
 				}
 				if err != nil {
 					stmt.Close()
 					return err
+				}
+			}
+			stmt.Close()
+		}
+		return nil
+	})
+}
+
+// backfillDetail writes the detail series: a day of minutes, a month of hours.
+func (d *Demo) backfillDetail(ctx context.Context, p *profile, now time.Time) error {
+	for _, lv := range []struct {
+		table string
+		step  time.Duration
+		span  time.Duration
+	}{{"metrics_detail_1h", time.Hour, 30 * 24 * time.Hour}, {"metrics_detail_1m", time.Minute, 24 * time.Hour}} {
+		err := d.st.Tx(ctx, func(tx *sql.Tx) error {
+			stmt, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO `+lv.table+` (system_id, key, ts, value) VALUES (?, ?, ?, ?)`)
+			if err != nil {
+				return err
+			}
+			defer stmt.Close()
+			for t := now.Add(-lv.span).Truncate(lv.step); t.Before(now); t = t.Add(lv.step) {
+				for k, v := range p.sample(t, now).Detail {
+					if _, err := stmt.ExecContext(ctx, p.id, k, t.UnixMilli(), v); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// backfillContainers writes container history so the stacked per-container
+// charts have something to show: 30 days hourly, 7 days every 10 minutes and
+// the last day every minute (enough for every chart range, quick to write).
+func (d *Demo) backfillContainers(ctx context.Context, p *profile, ids map[string]int64, now time.Time) error {
+	levels := []struct {
+		table string
+		step  time.Duration
+		span  time.Duration
+	}{
+		{"metrics_container_1h", time.Hour, 30 * 24 * time.Hour},
+		{"metrics_container_1m", 10 * time.Minute, 7 * 24 * time.Hour},
+		{"metrics_container_raw", time.Minute, 24 * time.Hour},
+	}
+	return d.st.Tx(ctx, func(tx *sql.Tx) error {
+		for _, lv := range levels {
+			q := `INSERT OR REPLACE INTO ` + lv.table + ` (container_id, ts, cpu, mem, mem_limit, net_rx, net_tx, blk_r, blk_w) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+			stmt, err := tx.PrepareContext(ctx, q)
+			if err != nil {
+				return err
+			}
+			for t := now.Add(-lv.span).Truncate(lv.step); t.Before(now); t = t.Add(lv.step) {
+				for _, c := range p.containerSample(t, nil).Containers {
+					id, ok := ids[c.Name]
+					if !ok || c.State != "running" {
+						continue
+					}
+					if _, err := stmt.ExecContext(ctx, id, t.UnixMilli(), c.CPU, int64(c.Mem), int64(c.MemLimit), c.NetRx, c.NetTx, c.BlkRead, c.BlkWrite); err != nil {
+						stmt.Close()
+						return err
+					}
 				}
 			}
 			stmt.Close()

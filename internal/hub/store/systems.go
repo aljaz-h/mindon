@@ -34,6 +34,7 @@ type System struct {
 	ActionsEnabled bool     `json:"actionsEnabled"`
 	LogStorage     bool     `json:"logStorage"`
 	AgentFeatures  []string `json:"agentFeatures"`
+	DockerVersion  string   `json:"dockerVersion"`
 }
 
 // HasFeature reports whether the system's agent advertised a feature.
@@ -46,14 +47,14 @@ func (x System) HasFeature(f string) bool {
 	return false
 }
 
-const systemCols = `id, name, tags, is_local, hostname, os, kernel, arch, cpu_model, cores, ram_bytes, ip, agent_version, has_docker, boot_time, status, last_seen_at, created_at, actions_enabled, log_storage, agent_features`
+const systemCols = `id, name, tags, is_local, hostname, os, kernel, arch, cpu_model, cores, ram_bytes, ip, agent_version, has_docker, boot_time, status, last_seen_at, created_at, actions_enabled, log_storage, agent_features, docker_version`
 
 func scanSystem(row interface{ Scan(...any) error }) (System, error) {
 	var x System
 	var features string
 	err := row.Scan(&x.ID, &x.Name, &x.Tags, &x.IsLocal, &x.Hostname, &x.OS, &x.Kernel, &x.Arch, &x.CPUModel, &x.Cores,
 		&x.RAMBytes, &x.IP, &x.AgentVersion, &x.HasDocker, &x.BootTime, &x.Status, &x.LastSeenAt, &x.CreatedAt,
-		&x.ActionsEnabled, &x.LogStorage, &features)
+		&x.ActionsEnabled, &x.LogStorage, &features, &x.DockerVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, ErrNotFound
 	}
@@ -107,9 +108,9 @@ func (s *Store) EnsureLocalSystem(ctx context.Context, id, name string) error {
 // system online.
 func (s *Store) UpdateSystemInfo(ctx context.Context, id string, h protocol.Hello) error {
 	_, err := s.W.ExecContext(ctx, `UPDATE systems SET hostname = ?, os = ?, kernel = ?, arch = ?, cpu_model = ?, cores = ?, ram_bytes = ?, ip = ?,
-		agent_version = ?, has_docker = ?, boot_time = ?, agent_features = ?, status = 'online', last_seen_at = ? WHERE id = ?`,
+		agent_version = ?, has_docker = ?, boot_time = ?, agent_features = ?, docker_version = ?, status = 'online', last_seen_at = ? WHERE id = ?`,
 		h.Hostname, h.OS, h.Kernel, h.Arch, h.CPUModel, h.Cores, int64(h.RAMBytes), h.IP, h.AgentVersion, h.HasDocker, h.BootTime,
-		strings.Join(h.Features, ","), now(), id)
+		strings.Join(h.Features, ","), h.DockerVersion, now(), id)
 	return err
 }
 

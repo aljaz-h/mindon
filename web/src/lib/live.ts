@@ -169,7 +169,7 @@ export function applyToCache(qc: QueryClient, msg: LiveMessage) {
       break;
     }
     case "system.containers": {
-      const { systemId, containers: raw } = msg.payload as { systemId: string; containers: LiveContainer[] | null };
+      const { systemId, containers: raw, ts } = msg.payload as { systemId: string; containers: LiveContainer[] | null; ts?: number };
       const containers = raw ?? [];
       const counts = countsOf(containers);
       qc.setQueryData<Overview>(keys.overview, (o) => {
@@ -182,7 +182,7 @@ export function applyToCache(qc: QueryClient, msg: LiveMessage) {
       qc.setQueryData<ContainerRow[]>(keys.containers, (rows) => {
         if (!rows) return rows;
         const name = rows.find((r) => r.systemId === systemId)?.systemName ?? "";
-        return [...rows.filter((r) => r.systemId !== systemId), ...containers.map((c) => ({ ...c, systemId, systemName: name }))];
+        return [...rows.filter((r) => r.systemId !== systemId), ...containers.map((c) => ({ ...c, systemId, systemName: name, updatedAt: ts ?? Date.now() }))];
       });
       break;
     }
@@ -307,5 +307,6 @@ function appendPoint(s: HostSeries, ts: number, h: HostMetrics): HostSeries {
     temp: push(s.temp, h.tempMax ?? null),
     diskUsed: push(s.diskUsed, used),
     diskTotal: push(s.diskTotal, total),
+    memCache: push(s.memCache ?? s.ts.map(() => 0), h.memCache ?? 0),
   };
 }

@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.8.0 (2026-12-18): detailed charts, a richer log viewer, one settings page
+
+### Added
+- **Charts with axes and a tooltip.** Every chart has a value axis and a time axis. Hovering (or dragging a finger) shows the time and every series' value, sorted, with a total; with many containers the tooltip spreads over columns and stays on screen.
+- **Per-container charts on each server page:** Docker CPU, memory and network I/O, every container stacked with the busiest on top, filterable by name (`GET /api/systems/{id}/container-metrics`).
+- **Memory shows cache and buffers** stacked on used memory, disk I/O is split into read and write, network into received and sent, and **every filesystem gets its own usage chart**.
+- **More charts behind ⋯** on CPU, Disk I/O and Network, in a side panel with its own time range:
+  - CPU: time per state (user, system, I/O wait, steal, IRQ, softIRQ, nice, guests, idle), all cores together, and each core on its own.
+  - Disks: read and write, utilization, I/O time, queue depth and average wait, per disk.
+  - Network: download and upload per interface, and the cumulative totals.
+  Agents 0.8 send these each sample; the hub stores one point a minute and one an hour (`GET /api/systems/{id}/detail`, migration 0009). Older agents keep working without them.
+- **Docker version and Docker's disk use** (images, build cache, containers' own files, and what pruning would free), refreshed every 15 minutes.
+- **Logs page:**
+  - Clicking a server's name shows its **summary**: CPU and memory over the last hour with average and peak, disks, Docker's disk use and what's reclaimable, and its containers.
+  - **Hovering a container** shows its last hour of CPU and memory, its status, when it was created, its uptime, and "Open beside".
+  - **Live stats** above the lines: network and disk rates, CPU and memory with the last hour as bars.
+  - **Health badges** on container icons (healthy, unhealthy, starting).
+  - **Line options**: level as a word or a dot, stdout/stderr labels, 12- or 24-hour time, date formats, font size, soft wrap, compact rows, highlight errors, fold repeated lines, readable JSON.
+  - **Ctrl+F (⌘F) searches the logs** instead of the page (can be turned off).
+  - Container list options: show stopped containers, group by stack, app icons.
+- **An account menu** at the bottom of the navigation (and in the phone menu): who's signed in, your account settings, and **Sign out**, which before was only on the Account settings card and in ⌘K.
+- **App icons** for containers from the bundled set (matched by the image's own name or the container's name, never fetched).
+- **Containers page:** Health and Ports columns, and a **One table** layout with a Server column, an Updated column and sortable columns.
+- **One settings page with a grouped menu:** *You* (Account, Log viewer, API keys), *This hub* (Security, Users, Notifications, Log storage, Image updates, Backups, Agents, Audit log), and About.
+  - **Security** shows who can get in and what they can do: login, two-factor use (and admins without it), single sign-on, container actions per server (with switches), trusted proxies, `/metrics`, API keys, published status pages and where the encryption key comes from (`GET /api/security`).
+  - **Log viewer** holds every display option with a live preview.
+
+### Fixed
+- **The live log view dropped lines** that shared a millisecond with the line before them across two chunks, or stderr lines arriving just behind stdout. Every line is kept now; only a resumed stream skips what it already has.
+- **A replaced container (compose up, an update) is followed within seconds** in an open log pane; before, it could take half a minute or more.
+
+### Changed
+- The "−24h … now" line under charts is replaced by the time axis.
+- The demo has container and detail history, Docker figures and a second filesystem, so every chart has something to show.
+
 ## 0.7.1 (2026-12-14): stacks in the log viewer, safer behind Cloudflare
 
 ### Added

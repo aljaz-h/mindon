@@ -1,16 +1,18 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { clsx } from "clsx";
-import { ArrowDown, Clock, Columns2, Download, Pause, Play, Search, Terminal as TerminalIcon, X } from "lucide-react";
+import { ArrowDown, Clock, Columns2, Download, Pause, Play, Search, SlidersHorizontal, Terminal as TerminalIcon, X } from "lucide-react";
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
-import { bytes, shortDuration, timeAgo } from "../../lib/format";
+import { bytes, rate, shortDuration, timeAgo } from "../../lib/format";
 import { isCrashLooping } from "../../lib/live";
-import { clock, compileFilter, type Entry, type Filter, highlightParts, LogBuffer, type LogLevel, prettyJSON, toLogFile } from "../../lib/logs";
-import { useContainer } from "../../lib/queries";
+import { compileFilter, type Entry, type Filter, highlightParts, LogBuffer, type LogLevel, prettyJSON, toLogFile } from "../../lib/logs";
+import { foldRepeats, formatLogTime, type LogPrefs, readableJSON, setLogPrefs, useLogPrefs } from "../../lib/logPrefs";
+import { useContainer, useContainerSeries } from "../../lib/queries";
 import type { ContainerRow, LogSearchResult } from "../../lib/types";
 import { useLogStream } from "../../lib/useLogStream";
 import { ContainerActions } from "../ContainerActions";
+import { MiniBars } from "../MiniBars";
 import { Button, EmptyState, Pill } from "../ui";
 
 const LEVELS: { key: LogLevel | "all"; label: string }[] = [
@@ -22,6 +24,12 @@ const LEVELS: { key: LogLevel | "all"; label: string }[] = [
 ];
 
 const levelText: Record<LogLevel, string> = { error: "text-bad", warn: "text-warn", info: "text-accent", debug: "text-muted", "": "text-muted" };
+const levelDot: Record<LogLevel, string> = { error: "bg-bad", warn: "bg-warn", info: "bg-ok", debug: "bg-[#71717a]", "": "bg-[#3f3f46]" };
+
+/** Characters the time column needs, so rows line up. */
+function timeWidth(p: LogPrefs): number {
+  return (p.timeFormat === "12h" ? 15 : 12) + (p.showDate ? 11 : 0);
+}
 
 export interface PaneHandle {
   focusSearch: () => void;
@@ -65,14 +73,15 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
   const buf = live ? stream.buffer : (stored?.buf ?? new LogBuffer());
   const version = live ? stream.version : stored?.buf.version;
 
-  const view = useMemo(() => {
+  const prefs = useLogPrefs();
+  const view = useMemo((): Shown[] => {
     let list = buf.entries;
     if (live && paused !== null) list = list.filter((e) => e.id <= paused);
     if (filter.text || filter.level !== "all") list = list.filter(compiled.test);
-    return list;
+    return prefs.fold ? foldRepeats(list) : list;
     // version tracks in-place changes to the buffer
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [buf, version, paused, compiled, live]);
+  }, [buf, version, paused, compiled, live, prefs.fold]);
 
   // Stored search: runs when the query changes (debounced) in stored mode.
   useEffect(() => {
@@ -149,16 +158,11 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
             {c && c.state !== "running" && <Pill tone="neutral">{c.state === "exited" ? "Stopped" : c.state}</Pill>}
           </div>
           {c && !split && (
-            <p className="mt-1 truncate text-[15px] text-muted">
-              <span className="font-mono">{c.image}</span>
-              {c.state === "running" && (
-                <>
-                  {" · "}CPU {Math.round(c.cpu)}% · Mem {bytes(c.mem)}
-                  {c.memLimit > 0 && ` / ${bytes(c.memLimit)}`}
-                </>
-              )}
+            <p className="mt-1 truncate font-mono text-[14px] text-muted" title={c.image}>
+              {c.image}
             </p>
           )}
+          {c && c.state === "running" && <LiveStats c={c} compact={split} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {live && (
@@ -179,6 +183,7 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
               <Columns2 size={15} /> {!split && "Split view"}
             </Button>
           )}
+          <ViewMenu prefs={prefs} split={split} />
           <Menu.Root>
             <Menu.Trigger asChild>
               <Button size={split ? "sm" : "md"} aria-label="Download logs">
@@ -270,6 +275,7 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
       )}
 
       <LogList
+        prefs={prefs}
         entries={view}
         version={version ?? 0}
         follow={live && paused === null}
@@ -377,7 +383,11 @@ function StorageControl({ mode, setMode, stored, split }: { mode: Mode; setMode:
 }
 
 /** The virtualised list. Follows the end while `follow` is on. */
+/** An entry as shown: folded repeats carry their count. */
+type Shown = Entry & { repeat?: number };
+
 function LogList({
+  prefs,
   entries,
   version,
   follow,
@@ -386,7 +396,8 @@ function LogList({
   empty,
   onScrolledUp,
 }: {
-  entries: Entry[];
+  prefs: LogPrefs;
+  entries: Shown[];
   version: number;
   follow: boolean;
   highlight: RegExp | null;
@@ -434,7 +445,14 @@ function LogList({
 
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={scrollRef} onScroll={onScroll} onWheel={(e) => e.deltaY < 0 && follow && onScrolledUp()} className="absolute inset-0 overflow-y-auto py-2" role="log" aria-live="off">
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        onWheel={(e) => e.deltaY < 0 && follow && onScrolledUp()}
+        className={clsx("absolute inset-0 overflow-y-auto py-2", !prefs.wrap && "overflow-x-auto")}
+        role="log"
+        aria-live="off"
+      >
         {entries.length === 0 ? (
           <p className="px-7 py-6 text-[15px] text-muted">{loading ? "Loading…" : empty}</p>
         ) : (
@@ -442,8 +460,13 @@ function LogList({
             {v.getVirtualItems().map((it) => {
               const e = entries[it.index];
               return (
-                <div key={it.key} data-index={it.index} ref={v.measureElement} style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${it.start}px)` }}>
-                  <Row e={e} open={expanded.has(e.id)} onToggle={toggle} highlight={highlight} />
+                <div
+                  key={it.key}
+                  data-index={it.index}
+                  ref={v.measureElement}
+                  style={{ position: "absolute", top: 0, left: 0, minWidth: "100%", width: prefs.wrap ? "100%" : "max-content", transform: `translateY(${it.start}px)` }}
+                >
+                  <Row e={e} open={expanded.has(e.id)} onToggle={toggle} highlight={highlight} prefs={prefs} />
                 </div>
               );
             })}
@@ -463,17 +486,59 @@ function LogList({
   );
 }
 
-const Row = memo(function Row({ e, open, onToggle, highlight }: { e: Entry; open: boolean; onToggle: (id: number) => void; highlight: RegExp | null }) {
+const fontClass: Record<LogPrefs["fontSize"], [string, string]> = {
+  sm: ["text-[12px]", "leading-5"],
+  md: ["text-[13px] md:text-[14px]", "leading-6"],
+  lg: ["text-[15px] md:text-[16px]", "leading-7"],
+};
+
+
+const Row = memo(function Row({ e, open, onToggle, highlight, prefs }: { e: Shown; open: boolean; onToggle: (id: number) => void; highlight: RegExp | null; prefs: LogPrefs }) {
   const json = open ? prettyJSON(e.msg) : null;
+  const readable = prefs.readable ? readableJSON(e.msg) : null;
+  const [size, leading] = fontClass[prefs.fontSize];
+  const text = prefs.wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre";
   return (
-    <div className={clsx("group px-4 font-mono text-[13px] leading-6 md:px-7 md:text-[14px]", e.level === "error" && "bg-bad/[0.07]")}>
-      <button type="button" onClick={() => onToggle(e.id)} aria-expanded={open} className="flex w-full flex-wrap gap-x-3 py-[3px] text-left hover:bg-white/[0.02] md:flex-nowrap md:gap-5">
-        <time dateTime={new Date(e.ts).toISOString()} title={new Date(e.ts).toLocaleString()} className="shrink-0 text-muted md:w-[104px]">
-          {clock(e.ts)}
-        </time>
-        <span className={clsx("shrink-0 uppercase md:w-[52px]", levelText[e.level])}>{e.level || (e.stream === "err" ? "err" : "")}</span>
-        <span className="min-w-0 flex-1 basis-full whitespace-pre-wrap break-all text-text md:basis-auto">
-          <Hl text={e.msg} re={highlight} />
+    <div className={clsx("group px-4 font-mono md:px-7", size, prefs.compact ? "leading-5" : leading, prefs.highlightErrors && e.level === "error" && "bg-bad/[0.07]")}>
+      <button
+        type="button"
+        onClick={() => onToggle(e.id)}
+        aria-expanded={open}
+        className={clsx("flex w-full gap-x-3 text-left hover:bg-white/[0.02] md:gap-5", prefs.compact ? "py-0" : "py-[3px]", prefs.wrap ? "flex-wrap md:flex-nowrap" : "flex-nowrap")}
+      >
+        {prefs.timestamps && (
+          <time dateTime={new Date(e.ts).toISOString()} title={new Date(e.ts).toLocaleString()} className="shrink-0 whitespace-nowrap text-muted" style={{ minWidth: `${timeWidth(prefs)}ch` }}>
+            {formatLogTime(e.ts, prefs)}
+          </time>
+        )}
+        {prefs.levelDot ? (
+          <span className="flex w-3 shrink-0 items-center justify-center self-stretch" title={e.level || (e.stream === "err" ? "stderr" : "no level")}>
+            <span className={clsx("size-2 rounded-full", levelDot[e.level], !e.level && e.stream === "err" && "bg-bad/70")} />
+          </span>
+        ) : (
+          <span className={clsx("shrink-0 uppercase md:w-[52px]", levelText[e.level])}>{e.level || (e.stream === "err" ? "err" : "")}</span>
+        )}
+        {prefs.streamLabels && (
+          <span className={clsx("shrink-0 self-start rounded px-1 text-[0.8em] leading-[1.6]", e.stream === "err" ? "bg-bad/15 text-bad" : "bg-[#27272a] text-muted")}>{e.stream}</span>
+        )}
+        <span className={clsx("min-w-0 flex-1 text-text md:basis-auto", text, prefs.wrap && "basis-full")}>
+          {readable ? (
+            <>
+              <Hl text={readable.lead} re={highlight} />
+              {readable.fields.map(([k, v]) => (
+                <span key={k} className="ml-3 text-muted">
+                  {k}=<span className="text-[#d4d4d8]">{v}</span>
+                </span>
+              ))}
+            </>
+          ) : (
+            <Hl text={e.msg} re={highlight} />
+          )}
+          {e.repeat && e.repeat > 1 && (
+            <span className="ml-2 rounded bg-[#27272a] px-1.5 font-sans text-[12px] text-muted" title={`The same line ${e.repeat} times in a row`}>
+              ×{e.repeat}
+            </span>
+          )}
           {e.cont.length > 0 &&
             (open || e.cont.length <= 6 ? (
               e.cont.map((c, i) => (
@@ -494,7 +559,7 @@ const Row = memo(function Row({ e, open, onToggle, highlight }: { e: Entry; open
         </span>
       </button>
       {open && (
-        <div className="mb-2 ml-[176px] rounded-lg border border-border bg-[#0e0e10] p-3 text-[13px]">
+        <div className={clsx("mb-2 rounded-lg border border-border bg-[#0e0e10] p-3 text-[13px]", prefs.timestamps && "md:ml-[176px]")}>
           <p className="mb-2 font-sans text-muted">
             {new Date(e.ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })}.{String(e.ts % 1000).padStart(3, "0")} · {e.stream === "err" ? "stderr" : "stdout"}
             <button type="button" className="ml-3 text-link hover:underline" onClick={() => navigator.clipboard?.writeText([e.msg, ...e.cont].join("\n")).catch(() => {})}>
@@ -507,6 +572,71 @@ const Row = memo(function Row({ e, open, onToggle, highlight }: { e: Entry; open
     </div>
   );
 });
+
+const menuItem = "flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]";
+
+function Tick({ on }: { on: boolean }) {
+  return <span className={clsx("size-4 shrink-0 rounded border text-center text-[11px] leading-[14px]", on ? "border-accent bg-accent text-bg" : "border-[#3f3f46]")}>{on ? "✓" : ""}</span>;
+}
+
+/** How lines look: saved in this browser, shared by every pane. */
+function ViewMenu({ prefs, split }: { prefs: LogPrefs; split?: boolean }) {
+  const toggles: { key: keyof LogPrefs; label: string; hint: string }[] = [
+    { key: "wrap", label: "Soft wrap", hint: "Wrap long lines instead of scrolling sideways" },
+    { key: "timestamps", label: "Timestamps", hint: "When each line was written" },
+    { key: "showDate", label: "Show the date", hint: "Date as well as time" },
+    { key: "compact", label: "Compact", hint: "Tighter rows, so more lines fit" },
+    { key: "highlightErrors", label: "Highlight errors", hint: "Tint error rows" },
+    { key: "fold", label: "Fold repeated lines", hint: "The same line in a row shows once, with a count" },
+    { key: "readable", label: "Readable JSON", hint: "Lead a JSON line with its message" },
+  ];
+  return (
+    <Menu.Root>
+      <Menu.Trigger asChild>
+        <Button size={split ? "sm" : "md"} aria-label="View options">
+          <SlidersHorizontal size={15} /> {!split && "View"}
+        </Button>
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content align="end" sideOffset={6} className="z-50 w-72 rounded-lg border border-border bg-card p-1 shadow-xl">
+          <Menu.Label className="px-3 pb-1 pt-2 text-[12px] font-medium uppercase tracking-wider text-muted">Font size</Menu.Label>
+          <Menu.RadioGroup value={prefs.fontSize} onValueChange={(v) => setLogPrefs({ fontSize: v as LogPrefs["fontSize"] })} className="flex gap-1 px-2 pb-2">
+            {(["sm", "md", "lg"] as const).map((f) => (
+              <Menu.RadioItem
+                key={f}
+                value={f}
+                onSelect={(ev) => ev.preventDefault()}
+                className={clsx(
+                  "flex-1 cursor-pointer rounded-md px-2 py-1.5 text-center text-sm outline-none data-[highlighted]:bg-[#1f1f24]",
+                  prefs.fontSize === f ? "bg-[#27272a] font-medium text-text" : "text-muted",
+                )}
+              >
+                {{ sm: "Small", md: "Medium", lg: "Large" }[f]}
+              </Menu.RadioItem>
+            ))}
+          </Menu.RadioGroup>
+          <Menu.Separator className="my-1 h-px bg-divider" />
+          {toggles.map((t) => (
+            <Menu.CheckboxItem
+              key={t.key}
+              checked={prefs[t.key] as boolean}
+              disabled={t.key === "showDate" && !prefs.timestamps}
+              onCheckedChange={(v) => setLogPrefs({ [t.key]: v === true })}
+              onSelect={(ev) => ev.preventDefault()}
+              className={clsx(menuItem, "data-[disabled]:cursor-default data-[disabled]:opacity-50")}
+            >
+              <Tick on={prefs[t.key] as boolean} />
+              <span className="min-w-0">
+                <span className="block">{t.label}</span>
+                <span className="block text-xs text-muted">{t.hint}</span>
+              </span>
+            </Menu.CheckboxItem>
+          ))}
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
 
 function Hl({ text, re }: { text: string; re: RegExp | null }) {
   if (!re) return <>{text}</>;
@@ -522,5 +652,83 @@ function Hl({ text, re }: { text: string; re: RegExp | null }) {
         ),
       )}
     </>
+  );
+}
+
+/** The container right now: network and disk rates, and CPU and memory with
+ * the last hour as small bars (refreshed every 30 s, the numbers live). */
+function LiveStats({ c, compact }: { c: ContainerRow; compact?: boolean }) {
+  const q = useContainerSeries(c.id);
+  const cell = "flex items-center gap-2 rounded-md border border-border px-2.5 py-1 text-[13px]";
+  return (
+    <div className={clsx("mt-2 flex flex-wrap gap-2", compact && "text-[12px]")}>
+      <span className={cell} title="Network: received and sent per second">
+        <span className="text-muted">NET</span>
+        <span className="tabular">↓ {rate(c.netRx)}</span>
+        <span className="tabular">↑ {rate(c.netTx)}</span>
+      </span>
+      <span className={cell} title="Disk: read and written per second">
+        <span className="text-muted">DISK</span>
+        <span className="tabular">r {rate(c.blkRead)}</span>
+        <span className="tabular">w {rate(c.blkWrite)}</span>
+      </span>
+      <span className={cell}>
+        <span className="text-muted">CPU</span>
+        <span className="tabular w-11 text-right">{Math.round(c.cpu)}%</span>
+        {!compact && (
+          <span className="w-24">
+            <MiniBars values={q.data?.cpu ?? []} color="#60a5fa" height={16} bars={30} label="CPU, last hour" />
+          </span>
+        )}
+      </span>
+      <span className={cell}>
+        <span className="text-muted">MEM</span>
+        <span className="tabular">
+          {bytes(c.mem)}
+          {c.memLimit > 0 && <span className="text-muted"> / {bytes(c.memLimit)}</span>}
+        </span>
+        {!compact && (
+          <span className="w-24">
+            <MiniBars values={q.data?.mem ?? []} max={c.memLimit || undefined} color="#a78bfa" height={16} bars={30} label="Memory, last hour" />
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** A few made-up lines drawn exactly like the viewer draws them, for the
+ * preview in Settings → Log viewer. */
+export function LogPreview({ prefs }: { prefs: LogPrefs }) {
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const base = useMemo(() => Date.now() - 60_000, []);
+  const sample: Shown[] = useMemo(() => {
+    const e = (i: number, level: LogLevel, msg: string, stream: "out" | "err" = "out", cont: string[] = []): Entry => ({ id: i, ts: base + i * 1730, stream, level, msg, cont });
+    const list: Entry[] = [
+      e(1, "info", "server listening on :8080"),
+      e(2, "warn", "slow query: SELECT * FROM photos took 1840 ms"),
+      e(3, "error", "request failed: connection refused", "err", ["    at Db.connect (db.ts:41:7)", "    at async Worker.run (worker.ts:12:3)"]),
+      e(4, "info", '{"time":"2026-12-18T21:35:39Z","level":"info","msg":"GET /api/orders","status":200,"duration_ms":42}'),
+      e(5, "debug", "health check passed"),
+      e(6, "debug", "health check passed"),
+      e(7, "debug", "health check passed"),
+      e(8, "info", "This is a long line that wraps when soft wrap is on and scrolls sideways when it is off, so you can see what each choice looks like with your font size."),
+    ];
+    return prefs.fold ? foldRepeats(list) : list;
+  }, [base, prefs.fold]);
+  const toggle = (id: number) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
+  return (
+    <div className={clsx("rounded-lg border border-border bg-[#0b0b0d] py-2", !prefs.wrap && "overflow-x-auto")} aria-label="Preview">
+      <div className={prefs.wrap ? undefined : "w-max min-w-full"}>
+        {sample.map((x) => (
+          <Row key={x.id} e={x} open={open.has(x.id)} onToggle={toggle} highlight={null} prefs={prefs} />
+        ))}
+      </div>
+    </div>
   );
 }

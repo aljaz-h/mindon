@@ -83,12 +83,22 @@ type Service struct {
 	health  map[string]string                      // systemID/name -> last health
 	images  map[string]map[string]store.ImageState // systemID -> name -> image
 	started time.Time
+
+	detailMu sync.Mutex
+	detail   map[string]*detailAcc // systemID -> the minute being collected
+}
+
+// detailAcc averages one minute of detail samples before they are stored.
+type detailAcc struct {
+	bucket int64
+	sums   map[string]float64
+	counts map[string]int
 }
 
 // New creates the ingest service.
 func New(st *store.Store, broker *live.Broker, log *slog.Logger) *Service {
 	return &Service{st: st, live: broker, log: log, snaps: map[string]*Snapshot{}, health: map[string]string{},
-		images: map[string]map[string]store.ImageState{}, started: time.Now()}
+		images: map[string]map[string]store.ImageState{}, started: time.Now(), detail: map[string]*detailAcc{}}
 }
 
 // Snapshot returns a copy of a system's latest state.
@@ -214,6 +224,12 @@ func (s *Service) Handle(ctx context.Context, systemID string, env protocol.Enve
 func (s *Service) hostMetrics(ctx context.Context, systemID string, ts int64, m protocol.HostMetrics) error {
 	if err := s.st.SaveHostMetrics(ctx, systemID, ts, m); err != nil {
 		return err
+	}
+	if len(m.Detail) > 0 {
+		s.addDetail(ctx, systemID, ts, m.Detail)
+		// Detail series go to the store only: browsers fetch them when a
+		// detail chart opens, so live updates stay small.
+		m.Detail = nil
 	}
 	s.mu.Lock()
 	sn := s.snap(systemID)
@@ -403,3 +419,48 @@ func (s *Service) addEvent(ctx context.Context, e store.Event) {
 
 // AddEvent stores and broadcasts an event (used by the API and demo).
 func (s *Service) AddEvent(ctx context.Context, e store.Event) { s.addEvent(ctx, e) }
+
+// addDetail adds a sample to the system's current minute and stores the
+// previous minute once a sample of a new minute arrives. Counters and
+// filesystem sizes keep their last value; everything else is averaged.
+func (s *Service) addDetail(ctx context.Context, systemID string, ts int64, values map[string]float64) {
+	bucket := ts / 60_000 * 60_000
+	s.detailMu.Lock()
+	acc := s.detail[systemID]
+	var done *detailAcc
+	switch {
+	case acc == nil:
+		acc = &detailAcc{bucket: bucket, sums: map[string]float64{}, counts: map[string]int{}}
+		s.detail[systemID] = acc
+	case bucket < acc.bucket:
+		s.detailMu.Unlock()
+		return // a late sample replayed after a reconnect: its minute is gone
+	case bucket > acc.bucket:
+		done = acc
+		acc = &detailAcc{bucket: bucket, sums: map[string]float64{}, counts: map[string]int{}}
+		s.detail[systemID] = acc
+	}
+	for k, v := range values {
+		if lastValueKey(k) {
+			acc.sums[k], acc.counts[k] = v, 1
+			continue
+		}
+		acc.sums[k] += v
+		acc.counts[k]++
+	}
+	s.detailMu.Unlock()
+	if done == nil {
+		return
+	}
+	out := make(map[string]float64, len(done.sums))
+	for k, sum := range done.sums {
+		out[k] = sum / float64(done.counts[k])
+	}
+	if err := s.st.SaveHostDetail(ctx, systemID, done.bucket, out); err != nil {
+		s.log.Warn("store detail metrics", "system", systemID, "err", err)
+	}
+}
+
+func lastValueKey(k string) bool {
+	return strings.HasSuffix(k, "Total") || strings.HasPrefix(k, "fs|")
+}

@@ -218,3 +218,21 @@ Groups come from labels the user already has (`com.docker.compose.project`, the 
 Behind Cloudflare → reverse proxy → hub, X-Forwarded-For reads `visitor, cloudflare-edge` and the proxy's own address is the peer. With only private addresses trusted, the edge address became the "client", so login limits were per Cloudflare edge: weaker per-visitor limits, and anyone on the same edge could exhaust them for everyone. `MINDON_TRUSTED_PROXIES=cloudflare` adds Cloudflare's published ranges (plus private ones) to the hops skipped from the right. Someone reaching the origin directly can't forge an address: their own address is the rightmost untrusted hop. It stays opt-in because traffic sent through a Cloudflare Worker also leaves from Cloudflare's ranges, with an X-Forwarded-For the sender chooses. That only affects the per-address limit; the per-account limit (30 tries per 15 minutes) still holds. The ranges are embedded rather than fetched, so the hub keeps working offline; they've been unchanged for years.
 
 Failed sign-ins are logged at WARN in one fixed shape so CrowdSec or fail2ban can act on them, with the same reason whether or not the account exists.
+
+## Charts: stacked containers, cache memory
+
+The per-container charts read every container of a server in one query, bucketed so a range has at most about 300 points (15 s for 1 hour, 5 minutes for 24 hours, an hour for 7 days); 80 containers stay a response of a few hundred kilobytes. They are refetched every 30–60 seconds rather than patched live like the host charts. Containers are stacked smallest at the bottom, so the busiest sit on top in the warmest colours.
+
+"Cache / buffers" is defined as available minus free memory, so used (total minus available) plus cache plus free equals the total, and the stacked chart never exceeds the machine's memory. It is a new optional field (`memCache`), so older agents keep working and the chart then shows used memory alone.
+
+App icons for containers match the image's own name and then the container's name, never the registry path's owner: `lscr.io/linuxserver/sonarr` would otherwise show LinuxServer's logo on every *arr app.
+
+## Detail series as rows, one a minute
+
+CPU states and cores, per-disk I/O, filesystems and interfaces differ per machine, so they are stored as (system, key, minute, value) rows rather than columns: a new series needs no migration. The agent sends them with every 10-second sample; the hub averages each minute in memory (counters and filesystem sizes keep their last value) and writes once a minute, so a host with 8 cores, 2 disks and 2 interfaces adds about 40 rows a minute instead of 240. Minutes are kept as long as the 1-minute tables, hours as long as the 1-hour ones. Live updates to browsers leave the detail map out; the detail panel fetches it when opened.
+
+`docker system df` can take seconds on a busy host, so the agent runs it in the background at most every 15 minutes, never inside a sample, and asks only for images, containers and the build cache (sizing volumes can take minutes).
+
+## Following replaced containers
+
+A container recreated under the same name keeps its row (and so its log pane), but gets a new Docker id the hub learns from the next sample. The browser retries an ended stream every few seconds while the container shows as running, instead of backing off to 30 seconds, so the pane picks the new container up within one sample.
