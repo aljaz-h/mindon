@@ -8,12 +8,15 @@ async function signIn(page: Page) {
   await page.getByLabel("Username or email").fill("admin@example.com");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 }
 
 test("start page: group, tile with a bundled icon, public view offline", async ({ page, browser }) => {
   await signIn(page);
-  await page.getByRole("link", { name: "Start" }).first().click();
+  // The start page is part of the dashboard; old /start links land there.
+  await page.goto("/start");
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { name: "Services" })).toBeVisible();
   await page.getByRole("button", { name: "Add services" }).click();
 
   await page.getByLabel("New group").fill("Media");

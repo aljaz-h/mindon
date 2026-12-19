@@ -15,7 +15,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Username or email").fill("admin@example.com");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 }
 
 /** Calls the API from the signed-in page, with its CSRF token. */

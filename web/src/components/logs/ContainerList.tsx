@@ -1,6 +1,6 @@
 import { clsx } from "clsx";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { ChevronRight, Search, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, Pin, Search, SlidersHorizontal } from "lucide-react";
 import { forwardRef, useMemo, useState } from "react";
 import { fuzzyScore } from "../../lib/fuzzy";
 import { type LogPrefs, setLogPrefs, useLogPrefs } from "../../lib/logPrefs";
@@ -117,7 +117,23 @@ export const ContainerList = forwardRef<HTMLInputElement, ListProps>(
           ) : groups.length === 0 ? (
             <p className="px-3 py-4 text-sm text-muted">{rows.length === 0 ? "No containers yet. They appear when an agent can see Docker." : `Nothing matches “${query}”.`}</p>
           ) : (
-            groups.map((g) => (
+            <>
+            {!query && prefs.pinned.length > 0 && (
+              <div className="mb-3 border-b border-divider pb-3">
+                <div className="flex items-center gap-1.5 px-2 py-1.5 text-[13px] font-semibold uppercase tracking-wider text-muted">
+                  <Pin size={13} aria-hidden /> Pinned
+                </div>
+                <Rows
+                  rows={(rows ?? []).filter((c) => prefs.pinned.includes(c.id))}
+                  selected={selected}
+                  onSelect={onSelect}
+                  now={now}
+                  icons={prefs.appIcons}
+                  onOpenBeside={onOpenBeside}
+                />
+              </div>
+            )}
+            {groups.map((g) => (
               <div key={g.id} className="mt-3 first:mt-0">
                 <div className="flex items-center justify-between px-2 py-1.5 text-[15px] font-semibold">
                   {onHost ? (
@@ -146,7 +162,8 @@ export const ContainerList = forwardRef<HTMLInputElement, ListProps>(
                   })
                 )}
               </div>
-            ))
+            ))}
+            </>
           )}
         </nav>
       </aside>

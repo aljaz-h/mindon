@@ -20,9 +20,11 @@ type Query struct {
 	Containers []int64 // empty = all
 	Text       string  // words (all must match, each as a prefix) or a regex
 	Regex      bool
-	MinLevel   string // "", debug, info, warn, error
-	From, To   int64  // unix ms, inclusive; 0 = unbounded
-	Limit      int    // newest lines first; default 500
+	MinLevel   string   // "" or a level: that level and anything more severe
+	Levels     []string // exactly these levels ("" = unknown); empty = any
+	Stream     string   // "out", "err" or "" for both
+	From, To   int64    // unix ms, inclusive; 0 = unbounded
+	Limit      int      // newest lines first; default 500
 }
 
 // Result holds matching lines in chronological order.
@@ -116,9 +118,16 @@ func filters(q Query, alias string) (string, []any) {
 			args = append(args, c)
 		}
 	}
-	if r := logparse.Rank(q.MinLevel); r > 0 {
-		where = append(where, alias+"level >= ?")
-		args = append(args, r)
+	if codes := levelCodes(q); codes != nil {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(codes)), ",")
+		where = append(where, alias+"level IN ("+ph+")")
+		for _, c := range codes {
+			args = append(args, c)
+		}
+	}
+	if q.Stream == "out" || q.Stream == "err" {
+		where = append(where, alias+"stream = ?")
+		args = append(args, streamCode(q.Stream))
 	}
 	return strings.Join(where, " AND "), args
 }
@@ -203,14 +212,37 @@ func scoped(match string, q Query) string {
 		}
 		out += " AND tags : (" + strings.Join(cs, " OR ") + ")"
 	}
-	if r := logparse.Rank(q.MinLevel); r > 0 {
-		var ls []string
-		for l := r; l <= 4; l++ {
-			ls = append(ls, "l"+strconv.Itoa(l))
+	if codes := levelCodes(q); codes != nil {
+		ls := make([]string, len(codes))
+		for i, c := range codes {
+			ls[i] = "l" + strconv.Itoa(c)
 		}
 		out += " AND tags : (" + strings.Join(ls, " OR ") + ")"
 	}
 	return out
+}
+
+// levelCodes is the stored level numbers a query allows, or nil for all.
+// An explicit set wins over a minimum.
+func levelCodes(q Query) []int {
+	if len(q.Levels) > 0 {
+		seen := map[int]bool{}
+		var out []int
+		for _, l := range q.Levels {
+			if c := logparse.Rank(l); !seen[c] && (c > 0 || l == "") {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
+		if len(out) == 0 {
+			return []int{-1} // nothing known asked for: match nothing
+		}
+		return out
+	}
+	if codes := logparse.AtLeast(q.MinLevel); len(codes) > 0 {
+		return codes
+	}
+	return nil
 }
 
 // FTSQuery turns what a user typed into an FTS5 query: every word must

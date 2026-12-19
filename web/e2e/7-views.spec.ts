@@ -8,7 +8,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Username or email").fill("admin@example.com");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 }
 
 test("server charts open a detail panel", async ({ page }) => {
@@ -23,6 +23,26 @@ test("server charts open a detail panel", async ({ page }) => {
   await sheet.getByLabel("Time range").selectOption("7d");
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
+});
+
+test("server menu pauses and resumes; layout as tabs", async ({ page }) => {
+  await signIn(page);
+  await page.locator("tbody a").first().click();
+  await page.getByRole("button", { name: "Server actions" }).click();
+  await page.getByRole("menuitem", { name: "Pause" }).click();
+  await expect(page.getByText("This server is paused")).toBeVisible();
+  await page.getByRole("button", { name: "Server actions" }).click();
+  await page.getByRole("menuitem", { name: "Resume" }).click();
+  await expect(page.getByText("This server is paused")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Chart layout" }).click();
+  await page.getByRole("menuitemradio", { name: "Tabs" }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Memory", exact: true }).click();
+  await expect(page.getByRole("tabpanel").getByRole("heading", { name: "Memory", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Chart layout" }).click();
+  await page.getByRole("menuitemradio", { name: "All charts" }).click();
+  await page.keyboard.press("Escape");
 });
 
 test("containers as one sortable table", async ({ page }) => {

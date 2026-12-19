@@ -69,6 +69,12 @@ func (s *Store) SaveContainerMetrics(ctx context.Context, systemID string, ts in
 			return err
 		}
 		defer ins.Close()
+		inst, err := tx.PrepareContext(ctx, `INSERT INTO container_instances (container_id, docker_id, image, state, created, first_seen, last_seen)
+			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(container_id, docker_id) DO NOTHING`)
+		if err != nil {
+			return err
+		}
+		defer inst.Close()
 		for _, c := range cm.Containers {
 			labels, _ := json.Marshal(nonNilMap(c.Labels))
 			ports, _ := json.Marshal(nonNilSlice(c.Ports))
@@ -79,6 +85,15 @@ func (s *Store) SaveContainerMetrics(ctx context.Context, systemID string, ts in
 				return fmt.Errorf("upsert container %s: %w", c.Name, err)
 			}
 			ids[c.Name] = id
+			// A new Docker id under this name: the earlier ones are gone.
+			if r, err := inst.ExecContext(ctx, id, c.DockerID, c.Image, c.State, c.Created, ts, ts); err != nil {
+				return fmt.Errorf("container instance %s: %w", c.Name, err)
+			} else if n, _ := r.RowsAffected(); n == 1 {
+				if _, err := tx.ExecContext(ctx, `UPDATE container_instances SET state = ?, last_seen = ? WHERE container_id = ? AND docker_id != ? AND state != ?`,
+					StateRemoved, ts, id, c.DockerID, StateRemoved); err != nil {
+					return err
+				}
+			}
 			if c.State == "running" {
 				if _, err := ins.ExecContext(ctx, id, ts, c.CPU, int64(c.Mem), int64(c.MemLimit), c.NetRx, c.NetTx, c.BlkRead, c.BlkWrite); err != nil {
 					return fmt.Errorf("insert container metrics: %w", err)
@@ -193,4 +208,37 @@ func (s *Store) ContainerIDByName(ctx context.Context, systemID, name string) in
 	var id int64
 	_ = s.R.QueryRowContext(ctx, `SELECT id FROM containers WHERE system_id = ? AND name = ?`, systemID, name).Scan(&id)
 	return id
+}
+
+// ContainerInstance is one Docker container that had a container's name.
+type ContainerInstance struct {
+	DockerID  string `json:"dockerId"`
+	Image     string `json:"image"`
+	State     string `json:"state"`
+	Created   int64  `json:"created"`   // unix seconds, from Docker
+	FirstSeen int64  `json:"firstSeen"` // unix ms
+	LastSeen  int64  `json:"lastSeen"`  // unix ms; for the current one, now
+	Current   bool   `json:"current"`
+}
+
+// ContainerInstances lists the Docker containers that had a container's
+// name, newest first, the current one marked.
+func (s *Store) ContainerInstances(ctx context.Context, containerID int64) ([]ContainerInstance, error) {
+	rows, err := s.R.QueryContext(ctx, `SELECT i.docker_id, i.image, CASE WHEN i.docker_id = c.docker_id THEN c.state ELSE i.state END,
+		i.created, i.first_seen, CASE WHEN i.docker_id = c.docker_id THEN c.last_seen_at ELSE i.last_seen END, i.docker_id = c.docker_id
+		FROM container_instances i JOIN containers c ON c.id = i.container_id
+		WHERE i.container_id = ? ORDER BY i.first_seen DESC LIMIT 20`, containerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ContainerInstance{}
+	for rows.Next() {
+		var x ContainerInstance
+		if err := rows.Scan(&x.DockerID, &x.Image, &x.State, &x.Created, &x.FirstSeen, &x.LastSeen, &x.Current); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
 }

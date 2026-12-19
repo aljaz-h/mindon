@@ -41,14 +41,18 @@ export function SystemRow({ s, now }: { s: SystemView; now: number }) {
   }
 
   return (
-    <tr className={clsx("border-t border-divider transition-colors hover:bg-card-hover", s.status === "offline" && "opacity-60")}>
+    <tr className={clsx("border-t border-divider transition-colors hover:bg-card-hover", (s.status === "offline" || s.paused) && "opacity-60")}>
       <td className={td}>
         <Link to="/servers/$id" params={{ id: s.id }} className="flex items-center gap-3 text-[16px] font-medium hover:underline">
-          <StatusDot level={s.status === "online" ? "ok" : "idle"} />
+          <StatusDot level={s.status === "online" && !s.paused ? "ok" : "idle"} />
           {s.name}
         </Link>
       </td>
-      {s.status === "offline" ? (
+      {s.paused ? (
+        <td className={clsx(td, "text-muted")} colSpan={7}>
+          Paused: nothing is stored or alerted on until it's resumed
+        </td>
+      ) : s.status === "offline" ? (
         <td className={clsx(td, "text-muted")} colSpan={7}>
           Offline · last seen {timeAgo(s.lastSeenAt, now)}
         </td>

@@ -76,3 +76,44 @@ func TestImageUpdatedEvent(t *testing.T) {
 		t.Fatalf("after restart %+v", ev)
 	}
 }
+
+func TestPausedServerDropsSamples(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.EnsureLocalSystem(ctx, "local", "x")
+	on := true
+	if err := st.UpdateSystemSettings(ctx, "local", store.SystemSettings{Paused: &on}); err != nil {
+		t.Fatal(err)
+	}
+	s := New(st, live.NewBroker(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := s.LoadPaused(ctx); err != nil {
+		t.Fatal(err)
+	}
+	send := func() {
+		env, _ := protocol.New(protocol.TypeMetricsHost, protocol.HostMetrics{CPU: 50, MemTotal: 100})
+		if err := s.Handle(ctx, "local", env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() (n int) {
+		_ = st.R.QueryRow(`SELECT count(*) FROM metrics_host_raw`).Scan(&n)
+		return n
+	}
+	send()
+	if count() != 0 || s.Snapshot("local").Host != nil {
+		t.Fatal("a paused server's sample was kept")
+	}
+	s.SetPaused("local", false)
+	send()
+	if count() != 1 || s.Snapshot("local").Host == nil {
+		t.Fatal("an unpaused server's sample was dropped")
+	}
+	s.SetPaused("local", true)
+	if s.Snapshot("local").Host != nil {
+		t.Fatal("pausing kept the stale live view")
+	}
+}

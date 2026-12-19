@@ -3,7 +3,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { clsx } from "clsx";
-import { Activity, ArrowUpCircle, Box, ChevronsUpDown, Globe, House, LayoutGrid, LogOut, Menu, Package, Search, Server, Settings, Terminal, TriangleAlert, UserRound, X } from "lucide-react";
+import { Activity, ArrowUpCircle, Box, Globe, LayoutGrid, LogOut, Menu, Package, Search, Server, Settings, Terminal, TriangleAlert, UserRound, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { t } from "../i18n";
 import { api } from "../lib/api";
@@ -32,7 +32,6 @@ function navSections(openIncidents: number, imageUpdates: number): NavSection[] 
     {
       items: [
         { to: "/", label: t("nav.overview"), icon: <LayoutGrid size={19} /> },
-        { to: "/start", label: t("nav.start"), icon: <House size={19} /> },
       ],
     },
     {
@@ -169,8 +168,7 @@ export function Sidebar({ compact = false }: { compact?: boolean }) {
       </div>
       <div className="mt-3 border-t border-divider pt-3">
         <UpdateNotice mode={mode} />
-        <NavLink item={{ to: "/settings", label: t("nav.settings"), icon: <Settings size={19} /> }} mode={mode} />
-        <UserMenu mode={mode} />
+        <AccountRow mode={mode} />
       </div>
     </aside>
   );
@@ -209,8 +207,7 @@ export function MobileBar() {
             <NavSections sections={navSections(incidents, updates)} mode="full" onNavigate={close} />
             <div className="mt-auto border-t border-divider pt-3">
               <UpdateNotice mode="full" />
-              <NavLink item={{ to: "/settings", label: t("nav.settings"), icon: <Settings size={19} /> }} mode="full" onNavigate={close} />
-              <UserMenu mode="full" />
+              <AccountRow mode="full" onNavigate={close} />
             </div>
           </Dialog.Content>
         </Dialog.Portal>
@@ -230,8 +227,32 @@ export function MobileBar() {
   );
 }
 
-/** Who is signed in, with their settings and Sign out, at the bottom of the
- * navigation. */
+/** The foot of the navigation: who is signed in (a menu with Sign out) and
+ * a settings cog, side by side; stacked in the narrow icon rail. */
+function AccountRow({ mode, onNavigate }: { mode: Mode; onNavigate?: () => void }) {
+  const active = useRouterState({ select: (s) => s.location.pathname.startsWith("/settings") });
+  return (
+    <div className={clsx("flex gap-1", mode === "icons" ? "flex-col items-stretch" : mode === "rail" ? "flex-col items-stretch lg:flex-row lg:items-center" : "items-center")}>
+      <UserMenu mode={mode} />
+      <Link
+        to="/settings"
+        onClick={onNavigate}
+        title={t("nav.settings")}
+        aria-label={t("nav.settings")}
+        aria-current={active ? "page" : undefined}
+        className={clsx(
+          "flex h-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-card-hover hover:text-text",
+          mode === "icons" ? "w-full" : mode === "rail" ? "w-full lg:w-10" : "w-10",
+          active && "bg-[#18181b] text-text",
+        )}
+      >
+        <Settings size={19} />
+      </Link>
+    </div>
+  );
+}
+
+/** Who is signed in, with their settings and Sign out. */
 function UserMenu({ mode }: { mode: Mode }) {
   const me = useMe();
   const qc = useQueryClient();
@@ -250,7 +271,7 @@ function UserMenu({ mode }: { mode: Mode }) {
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
         className={clsx(
-          "mt-1 flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-muted outline-none hover:bg-card-hover hover:text-text focus-visible:ring-2 focus-visible:ring-accent",
+          "flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2 text-left text-muted outline-none hover:bg-card-hover hover:text-text focus-visible:ring-2 focus-visible:ring-accent",
           iconOnly && "justify-center",
         )}
         aria-label={t("nav.accountMenu", { name })}
@@ -263,7 +284,7 @@ function UserMenu({ mode }: { mode: Mode }) {
           <span className="block truncate text-[15px] text-text">{name}</span>
           <span className="block truncate text-[13px]">{t(`users.roleName.${u.role}` as const)}</span>
         </span>
-        <ChevronsUpDown size={15} aria-hidden className={clsx("shrink-0", iconOnly ? "hidden" : mode === "rail" ? "hidden lg:block" : "")} />
+
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content side={mode === "full" ? "top" : "right"} align="end" sideOffset={8} className="z-50 min-w-56 rounded-lg border border-border bg-card p-1 shadow-xl">

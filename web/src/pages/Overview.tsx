@@ -7,6 +7,7 @@ import { canManage, useMe } from "../components/auth";
 import { clockDuration } from "../components/incidents/bits";
 import { CheckStrip, MonitorStatusDot } from "../components/monitors/bits";
 import { PageHeader } from "../components/PageHeader";
+import { StartPage } from "./Start";
 import { SystemsTable, SystemsTableSkeleton } from "../components/SystemsTable";
 import { Button, Card, CardHeader, EmptyState, ErrorBox, Skeleton, StatusDot } from "../components/ui";
 import { clock, dateTime, timeAgo } from "../lib/format";
@@ -190,7 +191,7 @@ export function OverviewPage() {
   return (
     <>
       <PageHeader
-        title="Overview"
+        title="Dashboard"
         subtitle={
           data ? (
             <span className="flex items-center gap-1.5">
@@ -214,6 +215,10 @@ export function OverviewPage() {
       ) : (
         <Summary data={data} />
       )}
+
+      <section className="mb-10" aria-label="Services">
+        <StartPage embedded />
+      </section>
 
       <Card className="mb-8">
         <CardHeader title="Systems" right={lastUpdate ? `Updated ${timeAgo(lastUpdate, now)}` : null} />

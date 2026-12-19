@@ -35,6 +35,9 @@ type System struct {
 	LogStorage     bool     `json:"logStorage"`
 	AgentFeatures  []string `json:"agentFeatures"`
 	DockerVersion  string   `json:"dockerVersion"`
+	// Paused servers stay connected; their samples are dropped and rules
+	// skip them.
+	Paused bool `json:"paused"`
 }
 
 // HasFeature reports whether the system's agent advertised a feature.
@@ -47,14 +50,14 @@ func (x System) HasFeature(f string) bool {
 	return false
 }
 
-const systemCols = `id, name, tags, is_local, hostname, os, kernel, arch, cpu_model, cores, ram_bytes, ip, agent_version, has_docker, boot_time, status, last_seen_at, created_at, actions_enabled, log_storage, agent_features, docker_version`
+const systemCols = `id, name, tags, is_local, hostname, os, kernel, arch, cpu_model, cores, ram_bytes, ip, agent_version, has_docker, boot_time, status, last_seen_at, created_at, actions_enabled, log_storage, agent_features, docker_version, paused`
 
 func scanSystem(row interface{ Scan(...any) error }) (System, error) {
 	var x System
 	var features string
 	err := row.Scan(&x.ID, &x.Name, &x.Tags, &x.IsLocal, &x.Hostname, &x.OS, &x.Kernel, &x.Arch, &x.CPUModel, &x.Cores,
 		&x.RAMBytes, &x.IP, &x.AgentVersion, &x.HasDocker, &x.BootTime, &x.Status, &x.LastSeenAt, &x.CreatedAt,
-		&x.ActionsEnabled, &x.LogStorage, &features, &x.DockerVersion)
+		&x.ActionsEnabled, &x.LogStorage, &features, &x.DockerVersion, &x.Paused)
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, ErrNotFound
 	}
@@ -124,6 +127,7 @@ func (s *Store) SetSystemStatus(ctx context.Context, id, status string) error {
 type SystemSettings struct {
 	ActionsEnabled *bool
 	LogStorage     *bool
+	Paused         *bool
 }
 
 // UpdateSystemSettings changes the switches that are set.
@@ -135,6 +139,11 @@ func (s *Store) UpdateSystemSettings(ctx context.Context, id string, in SystemSe
 	}
 	if in.LogStorage != nil {
 		if _, err := s.W.ExecContext(ctx, `UPDATE systems SET log_storage = ? WHERE id = ?`, *in.LogStorage, id); err != nil {
+			return err
+		}
+	}
+	if in.Paused != nil {
+		if _, err := s.W.ExecContext(ctx, `UPDATE systems SET paused = ? WHERE id = ?`, *in.Paused, id); err != nil {
 			return err
 		}
 	}

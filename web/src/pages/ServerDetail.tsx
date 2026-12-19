@@ -3,8 +3,8 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { clsx } from "clsx";
-import { Box, MoreHorizontal, ScrollText } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { Bell, Box, ChevronDown, Copy, History, MoreHorizontal, Pause, Pencil, Play, ScrollText, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Children, isValidElement, type ReactElement, type ReactNode, useMemo, useState } from "react";
 import { canEdit, canManage, useMe } from "../components/auth";
 import { Switch } from "../components/Modal";
 import { ChartCard } from "../components/ChartCard";
@@ -22,30 +22,73 @@ import { EventFeed } from "./Overview";
 
 const RANGES: readonly RangeName[] = ["1h", "12h", "24h", "7d", "30d"];
 
+const rangeNames: Record<RangeName, string> = { "1h": "1 hour", "12h": "12 hours", "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
+
 function RangePicker({ value, onChange }: { value: RangeName; onChange: (r: RangeName) => void }) {
   return (
-    <div role="group" aria-label="Time range" className="flex rounded-xl border border-border bg-card p-1">
-      {RANGES.map((r) => (
-        <button
-          key={r}
-          type="button"
-          aria-pressed={value === r}
-          onClick={() => onChange(r)}
-          className={clsx(
-            "rounded-lg px-4 py-2 text-[16px] transition-colors",
-            value === r ? "bg-[#27272a] font-medium text-text" : "text-muted hover:text-text",
-          )}
-        >
-          {r}
-        </button>
-      ))}
-    </div>
+    <label className="relative flex h-12 items-center">
+      <span className="sr-only">Time range</span>
+      <History size={16} className="pointer-events-none absolute left-3.5 text-muted" aria-hidden />
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value as RangeName)}
+        className="h-12 appearance-none rounded-xl border border-border bg-card pl-10 pr-10 text-[15px] font-medium outline-none hover:border-[#2a2a30] focus:border-accent"
+      >
+        {RANGES.map((r) => (
+          <option key={r} value={r}>
+            {rangeNames[r]}
+          </option>
+        ))}
+      </select>
+      <ChevronDown size={16} className="pointer-events-none absolute right-3.5 text-muted" aria-hidden />
+    </label>
+  );
+}
+
+const menuItem = "flex cursor-pointer items-center gap-2.5 rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]";
+
+/** Display (all charts, or one per tab) and chart width, saved per browser. */
+function LayoutMenu({ layout, onChange }: { layout: ChartsLayout; onChange: (l: ChartsLayout) => void }) {
+  const radio = "flex cursor-pointer items-center gap-2.5 rounded-md py-2 pl-3 pr-4 text-sm outline-none data-[highlighted]:bg-[#1f1f24]";
+  const dot = (on: boolean) => <span className={clsx("size-1.5 rounded-full", on ? "bg-text" : "bg-transparent")} aria-hidden />;
+  return (
+    <Menu.Root>
+      <Menu.Trigger asChild>
+        <Button className="h-12 w-12 px-0" aria-label="Chart layout">
+          <SlidersHorizontal size={17} />
+        </Button>
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content align="end" sideOffset={6} className="z-50 min-w-48 rounded-lg border border-border bg-card p-1 shadow-xl">
+          <Menu.Label className="px-3 pb-1 pt-2 text-[13px] font-semibold">Display</Menu.Label>
+          <Menu.RadioGroup value={layout.display} onValueChange={(v) => onChange({ ...layout, display: v as ChartsLayout["display"] })}>
+            <Menu.RadioItem value="all" className={radio}>
+              {dot(layout.display === "all")} All charts
+            </Menu.RadioItem>
+            <Menu.RadioItem value="tabs" className={radio}>
+              {dot(layout.display === "tabs")} Tabs
+            </Menu.RadioItem>
+          </Menu.RadioGroup>
+          <Menu.Separator className="my-1 h-px bg-divider" />
+          <Menu.Label className="px-3 pb-1 pt-2 text-[13px] font-semibold">Chart width</Menu.Label>
+          <Menu.RadioGroup value={layout.width} onValueChange={(v) => onChange({ ...layout, width: v as ChartsLayout["width"] })}>
+            <Menu.RadioItem value="grid" className={radio} disabled={layout.display === "tabs"}>
+              {dot(layout.width === "grid")} Two columns
+            </Menu.RadioItem>
+            <Menu.RadioItem value="full" className={radio} disabled={layout.display === "tabs"}>
+              {dot(layout.width === "full")} Full width
+            </Menu.RadioItem>
+          </Menu.RadioGroup>
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }
 
 function StatusPills({ d }: { d: SystemDetail }) {
   const pills: ReactNode[] = [];
-  if (d.status === "online") pills.push(<Pill key="s" tone="ok"><span className="size-2 rounded-full bg-ok" />Online</Pill>);
+  if (d.paused) pills.push(<Pill key="p" tone="neutral">Paused</Pill>);
+  else if (d.status === "online") pills.push(<Pill key="s" tone="ok"><span className="size-2 rounded-full bg-ok" />Online</Pill>);
   else if (d.status === "offline") pills.push(<Pill key="s" tone="neutral">Offline · seen {timeAgo(d.lastSeenAt)}</Pill>);
   else pills.push(<Pill key="s" tone="warn">Waiting for agent</Pill>);
   const h = d.status === "online" ? d.host : null;
@@ -78,7 +121,45 @@ function Chips({ d }: { d: SystemDetail }) {
   );
 }
 
-function Charts({ d, series, range, loading }: { d: SystemDetail; series: HostSeries | undefined; range: RangeName; loading: boolean }) {
+export interface ChartsLayout {
+  display: "all" | "tabs";
+  width: "grid" | "full";
+}
+
+const containerChartTitles = { cpu: "Docker CPU", mem: "Docker memory", net: "Docker network I/O" } as const;
+
+/** Lays the charts out in two columns or full width, all at once or one per
+ * tab (each tab named after its chart's title). */
+function ChartLayout({ layout, children }: { layout: ChartsLayout; children: ReactNode }) {
+  const items = Children.toArray(children).filter(isValidElement) as ReactElement<{ title?: string; kind?: keyof typeof containerChartTitles }>[];
+  const label = (el: (typeof items)[number]) => el.props.title ?? (el.props.kind ? containerChartTitles[el.props.kind] : "Chart");
+  const [tab, setTab] = useState(0);
+  if (layout.display === "tabs") {
+    const i = Math.min(tab, items.length - 1);
+    return (
+      <div>
+        <div role="tablist" aria-label="Charts" className="tab-strip mb-5">
+          {items.map((el, j) => (
+            <button
+              key={j}
+              type="button"
+              role="tab"
+              aria-selected={i === j}
+              onClick={() => setTab(j)}
+              className={clsx("shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-[15px]", i === j ? "border-accent font-medium text-text" : "border-transparent text-muted hover:text-text")}
+            >
+              {label(el)}
+            </button>
+          ))}
+        </div>
+        <div role="tabpanel">{items[i]}</div>
+      </div>
+    );
+  }
+  return <div className={clsx("grid grid-cols-1 gap-6", layout.width === "grid" && "xl:grid-cols-2")}>{items}</div>;
+}
+
+function Charts({ d, series, range, loading, layout }: { d: SystemDetail; series: HostSeries | undefined; range: RangeName; loading: boolean; layout: ChartsLayout }) {
   const s = series;
   const derived = useMemo(() => {
     if (!s) return null;
@@ -118,7 +199,8 @@ function Charts({ d, series, range, loading }: { d: SystemDetail; series: HostSe
     : [];
 
   return (
-    <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+    <>
+    <ChartLayout layout={layout}>
       <ChartCard
         {...common}
         title="CPU usage"
@@ -211,8 +293,9 @@ function Charts({ d, series, range, loading }: { d: SystemDetail; series: HostSe
             format={(v) => bytes(v)}
           />
         )}
+    </ChartLayout>
       <DetailSheet key={detail ?? "none"} systemId={d.id} kind={detail} range={range} onClose={() => setDetail(null)} />
-    </div>
+    </>
   );
 }
 
@@ -297,7 +380,6 @@ function copy(text: string) {
   navigator.clipboard?.writeText(text).catch(() => {});
 }
 
-const menuItem = "cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]";
 
 function ContainersCard({ d, now }: { d: SystemDetail; now: number }) {
   const me = useMe();
@@ -510,7 +592,7 @@ function RenameDialog({ d, open, onOpenChange }: { d: SystemDetail; open: boolea
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70" />
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[min(480px,92vw)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-6">
-          <Dialog.Title className="text-xl font-semibold">Rename server</Dialog.Title>
+          <Dialog.Title className="text-xl font-semibold">Edit server</Dialog.Title>
           <Dialog.Description className="mt-1 text-sm text-muted">The agent keeps working; only the name in Mindon changes.</Dialog.Description>
           <form onSubmit={save} className="mt-5 space-y-4">
             <label className="block">
@@ -584,6 +666,10 @@ export function ServerDetailPage() {
   const me = useMe();
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [display, setDisplay] = useStored<ChartsLayout["display"]>("mindon.chartsDisplay", "all", ["all", "tabs"]);
+  const [width, setWidth] = useStored<ChartsLayout["width"]>("mindon.chartsWidth", "grid", ["grid", "full"]);
+  const qc = useQueryClient();
+  const [menuError, setMenuError] = useState("");
   const d = q.data;
 
   if (q.error) {
@@ -626,29 +712,73 @@ export function ServerDetailPage() {
         </div>
         <div className="flex items-center gap-3">
           <RangePicker value={range} onChange={setRange} />
-          {canManage(me.data) && (
-            <Menu.Root>
-              <Menu.Trigger asChild>
-                <Button className="h-12 w-12 px-0" aria-label="Server actions">
-                  <MoreHorizontal size={18} />
-                </Button>
-              </Menu.Trigger>
-              <Menu.Portal>
-                <Menu.Content align="end" sideOffset={6} className="z-50 min-w-44 rounded-lg border border-border bg-card p-1 shadow-xl">
-                  <Menu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]" onSelect={() => setRenaming(true)}>
-                    Rename…
-                  </Menu.Item>
-                  {!d.isLocal && (
-                    <Menu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-bad outline-none data-[highlighted]:bg-[#1f1f24]" onSelect={() => setRemoving(true)}>
-                      Remove server…
+          <LayoutMenu
+            layout={{ display, width }}
+            onChange={(l) => {
+              setDisplay(l.display);
+              setWidth(l.width);
+            }}
+          />
+          <Menu.Root>
+            <Menu.Trigger asChild>
+              <Button className="h-12 w-12 px-0" aria-label="Server actions">
+                <MoreHorizontal size={18} />
+              </Button>
+            </Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Content align="end" sideOffset={6} className="z-50 min-w-52 rounded-lg border border-border bg-card p-1 shadow-xl">
+                <Menu.Item asChild className={menuItem}>
+                  <Link to="/incidents" search={{ tab: "rules" }}>
+                    <Bell size={15} /> Alerts
+                  </Link>
+                </Menu.Item>
+                {canManage(me.data) && (
+                  <>
+                    <Menu.Item className={menuItem} onSelect={() => setRenaming(true)}>
+                      <Pencil size={15} /> Edit
                     </Menu.Item>
-                  )}
-                </Menu.Content>
-              </Menu.Portal>
-            </Menu.Root>
-          )}
+                    <Menu.Item
+                      className={menuItem}
+                      onSelect={async () => {
+                        setMenuError("");
+                        try {
+                          await api(`/api/systems/${d.id}/settings`, { method: "PUT", body: { paused: !d.paused } });
+                          qc.invalidateQueries({ queryKey: keys.system(d.id) });
+                          qc.invalidateQueries({ queryKey: keys.overview });
+                        } catch (e) {
+                          setMenuError(e instanceof Error ? e.message : "Could not save");
+                        }
+                      }}
+                    >
+                      {d.paused ? <Play size={15} /> : <Pause size={15} />} {d.paused ? "Resume" : "Pause"}
+                    </Menu.Item>
+                  </>
+                )}
+                <Menu.Item className={menuItem} onSelect={() => copy(d.name)}>
+                  <Copy size={15} /> Copy name
+                </Menu.Item>
+                <Menu.Item className={menuItem} onSelect={() => copy(d.ip || d.hostname)} disabled={!d.ip && !d.hostname}>
+                  <Copy size={15} /> Copy host
+                </Menu.Item>
+                {canManage(me.data) && !d.isLocal && (
+                  <>
+                    <Menu.Separator className="my-1 h-px bg-divider" />
+                    <Menu.Item className={clsx(menuItem, "text-bad")} onSelect={() => setRemoving(true)}>
+                      <Trash2 size={15} /> Delete
+                    </Menu.Item>
+                  </>
+                )}
+              </Menu.Content>
+            </Menu.Portal>
+          </Menu.Root>
         </div>
       </div>
+      {menuError && <ErrorBox error={new Error(menuError)} />}
+      {d.paused && (
+        <p className="mb-6 rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted">
+          This server is paused: its agent stays connected, but nothing it sends is stored and no alert rules look at it. Resume it from the ⋯ menu.
+        </p>
+      )}
 
       {d.status === "pending" ? (
         <Card>
@@ -658,7 +788,7 @@ export function ServerDetailPage() {
         </Card>
       ) : (
         <>
-          <Charts d={d} series={series.data} range={range} loading={series.isLoading} />
+          <Charts d={d} series={series.data} range={range} loading={series.isLoading} layout={{ display, width }} />
           <ContainersCard d={d} now={now} />
           <Card className="mt-8">
             <CardHeader title="Recent events" />

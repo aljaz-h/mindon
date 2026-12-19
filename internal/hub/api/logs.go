@@ -26,10 +26,20 @@ func int64Param(r *http.Request, name string) (int64, bool) {
 }
 
 // searchLogs runs a stored-log search.
-// GET /api/logs/search?containers=1,2&q=timeout&regex=1&level=warn&from=&to=&limit=
+// GET /api/logs/search?containers=1,2&q=timeout&regex=1&level=warn&levels=error,fatal,unknown&stream=err&from=&to=&limit=
 func (s *Server) searchLogs(w http.ResponseWriter, r *http.Request) {
 	qs := r.URL.Query()
-	q := logstore.Query{Text: qs.Get("q"), Regex: qs.Get("regex") == "1", MinLevel: qs.Get("level")}
+	q := logstore.Query{Text: qs.Get("q"), Regex: qs.Get("regex") == "1", MinLevel: qs.Get("level"), Stream: qs.Get("stream")}
+	if v := qs.Get("levels"); v != "" {
+		// "unknown" stands for lines without a level.
+		for _, l := range strings.Split(v, ",") {
+			if l = strings.TrimSpace(l); l == "unknown" {
+				q.Levels = append(q.Levels, "")
+			} else if l != "" {
+				q.Levels = append(q.Levels, l)
+			}
+		}
+	}
 	for _, part := range strings.Split(qs.Get("containers"), ",") {
 		if part = strings.TrimSpace(part); part == "" {
 			continue

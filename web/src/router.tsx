@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createRootRoute, createRoute, createRouter, Outlet, useRouterState } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, Outlet, redirect, useRouterState } from "@tanstack/react-router";
 import { clsx } from "clsx";
 import { useEffect } from "react";
 import { AddServerProvider } from "./components/AddServer";
@@ -22,7 +22,6 @@ import { ServersPage } from "./pages/Servers";
 import { SettingsPage, settingsTabs, type SettingsTab } from "./pages/Settings";
 import { PublicStartPage, isStartDomain } from "./pages/PublicStart";
 import { PublicStatusPage, customDomainSlug } from "./pages/PublicStatus";
-import { StartPage } from "./pages/Start";
 import { UpdatesPage } from "./pages/Updates";
 import { StatusPageEditor, StatusPagesPage } from "./pages/StatusPages";
 
@@ -151,7 +150,14 @@ function PublicBySlug() {
   return <PublicStatusPage slug={slug} />;
 }
 
-const startRoute = createRoute({ getParentRoute: () => rootRoute, path: "/start", component: StartPage });
+// The start page lives on the dashboard now; old links and bookmarks land there.
+const startRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/start",
+  beforeLoad: () => {
+    throw redirect({ to: "/", replace: true });
+  },
+});
 const updatesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/updates", component: UpdatesPage });
 // Public, like status pages: the start page when an admin made it public.
 const publicStartRoute = createRoute({ getParentRoute: () => rootRoute, path: "/home", component: PublicStartPage });

@@ -53,19 +53,24 @@ describe("filters", () => {
   const b = new LogBuffer();
   b.add([ln(0, "GET /v1/photos 200"), ln(10_000, "request timeout after 30000ms", "error"), ln(20_000, "cache miss", "debug")]);
   it("matches plain text case-insensitively", () => {
-    const f = compileFilter({ text: "TIMEOUT", regex: false, level: "all" });
+    const f = compileFilter({ text: "TIMEOUT", regex: false, levels: null, stream: "all" });
     expect(b.entries.filter(f.test).map((e) => e.level)).toEqual(["error"]);
   });
   it("treats regex characters literally in plain mode", () => {
-    expect(b.entries.filter(compileFilter({ text: "/v1/photos", regex: false, level: "all" }).test)).toHaveLength(1);
-    expect(b.entries.filter(compileFilter({ text: ".*", regex: false, level: "all" }).test)).toHaveLength(0);
+    expect(b.entries.filter(compileFilter({ text: "/v1/photos", regex: false, levels: null, stream: "all" }).test)).toHaveLength(1);
+    expect(b.entries.filter(compileFilter({ text: ".*", regex: false, levels: null, stream: "all" }).test)).toHaveLength(0);
   });
   it("supports regex and reports invalid ones", () => {
-    expect(b.entries.filter(compileFilter({ text: "\\d{5}ms", regex: true, level: "all" }).test)).toHaveLength(1);
-    expect(compileFilter({ text: "(", regex: true, level: "all" }).error).toBeTruthy();
+    expect(b.entries.filter(compileFilter({ text: "\\d{5}ms", regex: true, levels: null, stream: "all" }).test)).toHaveLength(1);
+    expect(compileFilter({ text: "(", regex: true, levels: null, stream: "all" }).error).toBeTruthy();
+    // Several levels at once, and one stream.
+    const errs = compileFilter({ text: "", regex: false, levels: ["error", "fatal"], stream: "all" });
+    expect(b.entries.filter(errs.test).every((e) => e.level === "error" || e.level === "fatal")).toBe(true);
+    const stderr = compileFilter({ text: "", regex: false, levels: null, stream: "err" });
+    expect(b.entries.filter(stderr.test).every((e) => e.stream === "err")).toBe(true);
   });
   it("filters by level", () => {
-    expect(b.entries.filter(compileFilter({ text: "", regex: false, level: "debug" }).test)).toHaveLength(1);
+    expect(b.entries.filter(compileFilter({ text: "", regex: false, levels: ["debug"], stream: "all" }).test)).toHaveLength(1);
   });
   it("highlights matches", () => {
     expect(highlightParts("a timeout b timeout", /timeout/gi)).toEqual([

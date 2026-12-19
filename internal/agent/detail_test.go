@@ -92,3 +92,20 @@ func TestCollectDetailOnThisMachine(t *testing.T) {
 		t.Fatalf("no per-core usage: %v", out)
 	}
 }
+
+func TestRedactInspectMasksSecretEnv(t *testing.T) {
+	v := map[string]any{"Config": map[string]any{"Env": []any{"POSTGRES_PASSWORD=hunter2", "API_TOKEN=abc", "TZ=Europe/Ljubljana", "PATH=/usr/bin"}}}
+	out, err := redactInspect(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, leak := range []string{"hunter2", "abc"} {
+		if strings.Contains(s, leak) {
+			t.Fatalf("secret %q in %s", leak, s)
+		}
+	}
+	if !strings.Contains(s, "TZ=Europe/Ljubljana") || !strings.Contains(s, "POSTGRES_PASSWORD=••••••") {
+		t.Fatalf("unexpected: %s", s)
+	}
+}

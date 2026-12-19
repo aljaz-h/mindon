@@ -16,7 +16,7 @@ test("first run: create admin, see the local host", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("wrong setup code");
   await page.getByLabel("Setup code").fill("E2E-SETUP-CODE");
   await page.getByRole("button", { name: "Create admin account" }).click();
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   // Local host shows up with live metrics within 15 seconds.
   await expect(page.getByRole("meter").first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("All agents connected")).toBeVisible();
@@ -30,7 +30,7 @@ test("sign out and back in", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("wrong username or password");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 });
 
 test("server detail shows charts and the add-server dialog creates a token", async ({ page }) => {
@@ -40,10 +40,10 @@ test("server detail shows charts and the add-server dialog creates a token", asy
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.locator("tbody a").first().click();
   await expect(page.getByText("CPU usage")).toBeVisible();
-  await page.getByRole("button", { name: "1h" }).click();
-  await expect(page.getByRole("button", { name: "1h" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Time range").selectOption("1h");
+  await expect(page.getByLabel("Time range")).toHaveValue("1h");
 
-  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
   await page.getByRole("button", { name: "Add server" }).click();
   await page.getByLabel("Name").fill("e2e-box");
   await page.getByRole("button", { name: "Continue" }).click();

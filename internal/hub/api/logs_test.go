@@ -161,7 +161,7 @@ func TestLiveLogsOverBrowserSocket(t *testing.T) {
 			levels = append(levels, l.Level)
 		}
 	}
-	if levels[0] != "info" || levels[1] != "error" || levels[2] != "warn" {
+	if levels[0] != "info" || levels[1] != "fatal" || levels[2] != "warn" {
 		t.Fatalf("levels = %v", levels)
 	}
 

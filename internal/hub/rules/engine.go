@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -87,6 +88,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Paused servers send nothing on purpose: no rule looks at them, and
+	// what fired for them resolves.
+	systems = slices.DeleteFunc(systems, func(x store.System) bool { return x.Paused })
 	monitors, err := e.st.Monitors(ctx)
 	if err != nil {
 		return err

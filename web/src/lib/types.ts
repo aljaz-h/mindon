@@ -133,6 +133,7 @@ export interface System {
   logStorage: boolean;
   agentFeatures: string[] | null;
   dockerVersion?: string;
+  paused?: boolean;
 }
 
 export interface SystemView extends System {
@@ -224,6 +225,17 @@ export interface HostSeries {
   diskTotal: number[];
   /** Page cache and buffers; zeros from agents older than 0.8. */
   memCache?: number[];
+}
+
+/** A Docker container that had a container's name. */
+export interface ContainerInstance {
+  dockerId: string;
+  image: string;
+  state: string;
+  created: number; // unix seconds
+  firstSeen: number; // unix ms
+  lastSeen: number; // unix ms
+  current: boolean;
 }
 
 /** One container's history. */

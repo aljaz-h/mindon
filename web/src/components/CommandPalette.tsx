@@ -244,8 +244,8 @@ function Palette({ onClose, openDialog, notify }: { onClose: () => void; openDia
           <Command.Item className={itemClass} onSelect={() => go("/status-pages")}>
             <Globe size={16} /> {t("nav.statusPages")}
           </Command.Item>
-          <Command.Item className={itemClass} onSelect={() => go("/start")}>
-            <House size={16} /> {t("nav.start")}
+          <Command.Item value="services start page homepage" className={itemClass} onSelect={() => go("/")}>
+            <House size={16} /> {t("start.services")}
           </Command.Item>
           <Command.Item value="updates image updates" className={itemClass} onSelect={() => go("/updates")}>
             <Package size={16} /> {t("nav.updates")}

@@ -1,30 +1,71 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { clsx } from "clsx";
-import { ArrowDown, Clock, Columns2, Download, Pause, Play, Search, SlidersHorizontal, Terminal as TerminalIcon, X } from "lucide-react";
+import {
+  ArrowDown,
+  CalendarRange,
+  Check,
+  ChevronDown,
+  Clock,
+  Columns2,
+  Copy,
+  Download,
+  EllipsisVertical,
+  Eraser,
+  Info,
+  Link2,
+  Pause,
+  Pin,
+  Play,
+  Search,
+  SlidersHorizontal,
+  Terminal as TerminalIcon,
+  X,
+} from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { bytes, rate, shortDuration, timeAgo } from "../../lib/format";
 import { isCrashLooping } from "../../lib/live";
-import { compileFilter, type Entry, type Filter, highlightParts, LogBuffer, type LogLevel, prettyJSON, toLogFile } from "../../lib/logs";
+import { ALL_LEVELS, compileFilter, type Entry, type Filter, filtering, highlightParts, LogBuffer, type LogLevel, noFilter, prettyJSON, toLogFile } from "../../lib/logs";
 import { foldRepeats, formatLogTime, type LogPrefs, readableJSON, setLogPrefs, useLogPrefs } from "../../lib/logPrefs";
-import { useContainer, useContainerSeries } from "../../lib/queries";
-import type { ContainerRow, LogSearchResult } from "../../lib/types";
+import { useContainer, useContainerSeries, useOverview } from "../../lib/queries";
+import type { ContainerInstance, ContainerRow, LogSearchResult } from "../../lib/types";
 import { useLogStream } from "../../lib/useLogStream";
 import { ContainerActions } from "../ContainerActions";
 import { MiniBars } from "../MiniBars";
+import { canManage, useMe } from "../auth";
+import { Modal } from "../Modal";
 import { Button, EmptyState, Pill } from "../ui";
 
-const LEVELS: { key: LogLevel | "all"; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "error", label: "Error" },
-  { key: "warn", label: "Warn" },
-  { key: "info", label: "Info" },
-  { key: "debug", label: "Debug" },
-];
+export const levelLabel: Record<LogLevel, string> = { fatal: "Fatal", error: "Error", warn: "Warn", info: "Info", debug: "Debug", trace: "Trace", "": "Unknown" };
 
-const levelText: Record<LogLevel, string> = { error: "text-bad", warn: "text-warn", info: "text-accent", debug: "text-muted", "": "text-muted" };
-const levelDot: Record<LogLevel, string> = { error: "bg-bad", warn: "bg-warn", info: "bg-ok", debug: "bg-[#71717a]", "": "bg-[#3f3f46]" };
+/** Clicking a level with all shown picks just that one; after that, clicks
+ * add or remove levels; none left means all again. */
+export function toggleLevel(levels: LogLevel[] | null, l: LogLevel): LogLevel[] | null {
+  if (!levels) return [l];
+  const next = levels.includes(l) ? levels.filter((x) => x !== l) : [...levels, l];
+  return next.length ? next : null;
+}
+
+const levelText: Record<LogLevel, string> = {
+  fatal: "text-bad font-bold",
+  error: "text-bad",
+  warn: "text-warn",
+  info: "text-accent",
+  debug: "text-muted",
+  trace: "text-[#c084fc]",
+  "": "text-muted",
+};
+const levelDot: Record<LogLevel, string> = {
+  fatal: "bg-bad ring-2 ring-bad/40",
+  error: "bg-bad",
+  warn: "bg-warn",
+  info: "bg-ok",
+  debug: "bg-[#71717a]",
+  trace: "bg-[#c084fc]",
+  "": "bg-[#3f3f46]",
+};
 
 /** Characters the time column needs, so rows line up. */
 function timeWidth(p: LogPrefs): number {
@@ -35,7 +76,16 @@ export interface PaneHandle {
   focusSearch: () => void;
 }
 
-type Mode = { kind: "live" } | { kind: "stored" } | { kind: "jump"; ts: number };
+/** What the pane shows: the live tail; the tail from a start time (the
+ * last 5,000 lines since then, then follow); a time window (from stored
+ * logs when kept, else the tail since its start, cut at its end); stored
+ * search; or stored lines around a moment. */
+type Mode =
+  | { kind: "live" }
+  | { kind: "since"; from: number; label: string }
+  | { kind: "range"; from: number; to: number }
+  | { kind: "stored" }
+  | { kind: "jump"; ts: number };
 
 interface Props {
   container: ContainerRow | undefined;
@@ -52,11 +102,17 @@ interface Props {
 /** One log viewer pane: a live tail of one container, or stored history. */
 export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ container, containerId, active, split, canSplit, now, onFocus, onSplit, onClose }, ref) {
   const running = container?.state === "running";
-  const stream = useLogStream(containerId, running);
   const detail = useContainer(containerId);
   const [paused, setPaused] = useState<number | null>(null); // id of the last entry shown while paused
-  const [filter, setFilter] = useState<Filter>({ text: "", regex: false, level: "all" });
+  const [filter, setFilter] = useState<Filter>(noFilter);
   const [mode, setMode] = useState<Mode>({ kind: "live" });
+  const keeps = !!detail.data?.storesLogs;
+  // Stream modes read the agent; the others read stored logs.
+  const streamMode = mode.kind === "live" || mode.kind === "since" || (mode.kind === "range" && !keeps);
+  const streamFrom = mode.kind === "since" || (mode.kind === "range" && !keeps) ? mode.from : 0;
+  const stream = useLogStream(containerId, running, 300, streamFrom);
+  const [clearedAfter, setClearedAfter] = useState(0); // "Clear": hide entries up to this id
+  const [inspecting, setInspecting] = useState(false);
   const [stored, setStored] = useState<{ buf: LogBuffer; res?: LogSearchResult; loading: boolean; error: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => ({ focusSearch: () => searchRef.current?.focus() }), []);
@@ -66,10 +122,11 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
     setPaused(null);
     setMode({ kind: "live" });
     setStored(null);
+    setClearedAfter(0);
   }, [containerId]);
 
   const compiled = useMemo(() => compileFilter(filter), [filter]);
-  const live = mode.kind === "live";
+  const live = streamMode;
   const buf = live ? stream.buffer : (stored?.buf ?? new LogBuffer());
   const version = live ? stream.version : stored?.buf.version;
 
@@ -77,15 +134,17 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
   const view = useMemo((): Shown[] => {
     let list = buf.entries;
     if (live && paused !== null) list = list.filter((e) => e.id <= paused);
-    if (filter.text || filter.level !== "all") list = list.filter(compiled.test);
+    if (live && clearedAfter) list = list.filter((e) => e.id > clearedAfter);
+    if (mode.kind === "range" && live) list = list.filter((e) => e.ts <= mode.to);
+    if (filtering(filter)) list = list.filter(compiled.test);
     return prefs.fold ? foldRepeats(list) : list;
     // version tracks in-place changes to the buffer
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [buf, version, paused, compiled, live, prefs.fold]);
+  }, [buf, version, paused, compiled, live, prefs.fold, clearedAfter, mode]);
 
   // Stored search: runs when the query changes (debounced) in stored mode.
   useEffect(() => {
-    if (mode.kind === "live" || !containerId) return;
+    if (streamMode || !containerId) return;
     if (compiled.error) return;
     const ctl = new AbortController();
     const t = setTimeout(async () => {
@@ -98,7 +157,12 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
           const p = new URLSearchParams({ containers: String(containerId), limit: "2000" });
           if (filter.text) p.set("q", filter.text);
           if (filter.regex) p.set("regex", "1");
-          if (filter.level !== "all") p.set("level", filter.level);
+          if (filter.levels) p.set("levels", filter.levels.map((l) => l || "unknown").join(","));
+          if (filter.stream !== "all") p.set("stream", filter.stream);
+          if (mode.kind === "range") {
+            p.set("from", String(mode.from));
+            p.set("to", String(mode.to));
+          }
           res = await api<LogSearchResult>(`/api/logs/search?${p}`, { signal: ctl.signal });
         }
         const b = new LogBuffer(10_000);
@@ -113,7 +177,7 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
       clearTimeout(t);
       ctl.abort();
     };
-  }, [mode, containerId, filter.text, filter.regex, filter.level, compiled.error]);
+  }, [mode, streamMode, containerId, filter.text, filter.regex, filter.levels, filter.stream, compiled.error]);
 
   function download() {
     const name = `${container?.name ?? "logs"}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.log`;
@@ -124,6 +188,66 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
+
+  const me = useMe();
+  const admin = canManage(me.data);
+  const overview = useOverview();
+  const hostOf = (id: string) => overview.data?.systems.find((x) => x.id === id);
+  const [flash, setFlash] = useState("");
+  const say = (msg: string) => {
+    setFlash(msg);
+    setTimeout(() => setFlash(""), 1800);
+  };
+  const actions = {
+    search: () => searchRef.current?.focus(),
+    pin: () => {
+      if (!containerId) return;
+      const pins = prefs.pinned.includes(containerId) ? prefs.pinned.filter((x) => x !== containerId) : [...prefs.pinned, containerId];
+      setLogPrefs({ pinned: pins });
+      say(pins.includes(containerId) ? "Pinned to the top of the list" : "Unpinned");
+    },
+    clear: () => {
+      setClearedAfter(buf.entries.at(-1)?.id ?? 0);
+      say("Cleared: new lines keep coming");
+    },
+    download,
+    copyLogs: () => {
+      navigator.clipboard?.writeText(toLogFile(view)).then(() => say(`Copied ${view.length.toLocaleString()} lines`), () => say("Could not copy"));
+    },
+    copyLink: () => {
+      navigator.clipboard?.writeText(`${location.origin}/logs?c=${containerId}`).then(() => say("Link copied"), () => say("Could not copy"));
+    },
+    inspect: () => admin && setInspecting(true),
+  };
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
+
+  // Single keys act on the active pane (P pin, D download, C copy, I inspect,
+  // Ctrl+Shift+L clear), never while typing.
+  useEffect(() => {
+    if (!active || !containerId) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, select, [contenteditable=true], .xterm, [role=dialog], [role=menu]")) return;
+      const a = actionsRef.current;
+      if (e.ctrlKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        a.clear();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      const run = { p: a.pin, d: a.download, c: a.copyLogs, i: a.inspect }[k as "p" | "d" | "c" | "i"];
+      if (run) {
+        e.preventDefault();
+        run();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, containerId]);
+
+  useEffect(() => setPaused(null), [mode]);
 
   if (!containerId) {
     return (
@@ -153,6 +277,7 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className={clsx("font-mono font-semibold", split ? "text-lg" : "text-[24px]")}>{c?.name ?? d?.name ?? "…"}</h1>
+            <History containerId={containerId} keeps={keeps} now={now} onPick={(from, to) => setMode({ kind: "range", from, to })} onCurrent={() => setMode({ kind: "live" })} />
             <span className="text-muted">on {c?.systemName ?? d?.systemName}</span>
             {looping && c && <Pill tone="warn">Restarted {c.restartCount}× · up {shortDuration(now / 1000 - c.startedAt)}</Pill>}
             {c && c.state !== "running" && <Pill tone="neutral">{c.state === "exited" ? "Stopped" : c.state}</Pill>}
@@ -162,14 +287,14 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
               {c.image}
             </p>
           )}
-          {c && c.state === "running" && <LiveStats c={c} compact={split} />}
+          {c && c.state === "running" && <LiveStats c={c} compact={split} host={hostOf(c.systemId)} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {live && (
             <Button size={split ? "sm" : "md"} onClick={() => setPaused((p) => (p === null ? (buf.entries.at(-1)?.id ?? 0) : null))} aria-pressed={paused === null} title={paused === null ? "Pause the tail" : "Resume the tail"}>
               {paused === null ? (
                 <>
-                  <span className={clsx("size-2 rounded-full", stream.status === "live" ? "bg-ok" : "bg-[#71717a]")} /> Live
+                  <span className={clsx("size-2 rounded-full", stream.status === "live" ? "bg-ok" : "bg-[#71717a]")} /> {!split && "Following"}
                 </>
               ) : (
                 <>
@@ -178,34 +303,23 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
               )}
             </Button>
           )}
+          <RangeMenu mode={mode} setMode={setMode} keeps={keeps} filter={filter} setFilter={setFilter} counts={buf.counts} split={split} />
           {canSplit && (
             <Button size={split ? "sm" : "md"} onClick={onSplit} title="Show another container next to this one">
               <Columns2 size={15} /> {!split && "Split view"}
             </Button>
           )}
           <ViewMenu prefs={prefs} split={split} />
-          <Menu.Root>
-            <Menu.Trigger asChild>
-              <Button size={split ? "sm" : "md"} aria-label="Download logs">
-                <Download size={15} /> {!split && "Download"}
-              </Button>
-            </Menu.Trigger>
-            <Menu.Portal>
-              <Menu.Content align="end" sideOffset={6} className="z-50 min-w-56 rounded-lg border border-border bg-card p-1 shadow-xl">
-                <Menu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]" onSelect={download}>
-                  Lines on screen ({view.length.toLocaleString()})
-                </Menu.Item>
-                {d?.storesLogs && (
-                  <Menu.Item asChild className="block cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]">
-                    <a href={`/api/logs/export?container=${containerId}`} download>
-                      All stored lines
-                    </a>
-                  </Menu.Item>
-                )}
-              </Menu.Content>
-            </Menu.Portal>
-          </Menu.Root>
           <ContainerActions containerId={containerId} compact={split} />
+          <MoreMenu
+            split={split}
+            pinned={prefs.pinned.includes(containerId)}
+            admin={admin}
+            storesLogs={!!d?.storesLogs}
+            containerId={containerId}
+            shown={view.length}
+            on={actions}
+          />
           {onClose && (
             <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close pane">
               <X size={16} />
@@ -248,20 +362,32 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
           </button>
         </div>
         <div role="group" aria-label="Level" className="flex flex-wrap gap-1.5">
-          {LEVELS.map((l) => {
-            const n = l.key === "all" ? buf.entries.length : buf.counts[l.key];
+          <button
+            type="button"
+            aria-pressed={filter.levels === null}
+            onClick={() => setFilter((f) => ({ ...f, levels: null }))}
+            className={clsx(
+              "h-10 rounded-lg border px-3 text-[14px] transition-colors",
+              filter.levels === null ? "border-[#3f3f46] bg-[#27272a] font-medium text-text" : "border-border text-muted hover:text-text",
+            )}
+          >
+            All <span className="tabular">{buf.entries.length.toLocaleString()}</span>
+          </button>
+          {ALL_LEVELS.filter((l) => ["error", "warn", "info", "debug"].includes(l) || buf.counts[l] > 0 || filter.levels?.includes(l)).map((l) => {
+            const on = filter.levels?.includes(l) ?? false;
             return (
               <button
-                key={l.key}
+                key={l || "unknown"}
                 type="button"
-                aria-pressed={filter.level === l.key}
-                onClick={() => setFilter((f) => ({ ...f, level: l.key }))}
+                aria-pressed={on}
+                onClick={() => setFilter((f) => ({ ...f, levels: toggleLevel(f.levels, l) }))}
+                title={filter.levels ? "Click to add or remove this level" : "Show only this level; click others to add them"}
                 className={clsx(
                   "h-10 rounded-lg border px-3 text-[14px] transition-colors",
-                  filter.level === l.key ? "border-[#3f3f46] bg-[#27272a] font-medium text-text" : "border-border text-muted hover:text-text",
+                  on ? "border-[#3f3f46] bg-[#27272a] font-medium text-text" : "border-border text-muted hover:text-text",
                 )}
               >
-                {l.label} <span className="tabular">{n.toLocaleString()}</span>
+                {levelLabel[l]} <span className="tabular">{buf.counts[l].toLocaleString()}</span>
               </button>
             );
           })}
@@ -281,14 +407,15 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
         follow={live && paused === null}
         highlight={compiled.highlight}
         loading={(live && stream.status === "connecting" && buf.entries.length === 0) || !!stored?.loading}
-        empty={emptyText(mode, filter, stream.status, buf.entries.length, stored?.error)}
+        empty={emptyText(mode, live, filter, stream.status, buf.entries.length, stored?.error)}
         onScrolledUp={() => live && paused === null && setPaused(buf.entries.at(-1)?.id ?? 0)}
       />
 
       {/* Footer */}
       <footer className={clsx("flex flex-wrap items-center justify-between gap-4 border-t border-border text-[14px] text-muted", split ? "px-4 py-2" : "px-7 py-3")}>
         <span role="status">
-          {footerText(mode, view.length, buf, stream.status, stream.error, paused, stored?.res)}
+          {flash && <span className="mr-3 text-link">{flash}</span>}
+          {footerText(mode, live, view.length, buf, stream.status, stream.error, paused, stored?.res)}
           {paused !== null && live && (
             <button type="button" onClick={() => setPaused(null)} className="ml-3 inline-flex items-center gap-1 text-link hover:underline">
               <Play size={13} /> Resume
@@ -304,26 +431,29 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
           </span>
         )}
       </footer>
+      {inspecting && <InspectDialog containerId={containerId} name={c?.name ?? d?.name ?? ""} onClose={() => setInspecting(false)} />}
     </section>
   );
 });
 
-function emptyText(mode: Mode, f: Filter, status: string, total: number, err?: string): string {
+function emptyText(mode: Mode, live: boolean, f: Filter, status: string, total: number, err?: string): string {
   if (err) return err;
-  if (mode.kind !== "live") return f.text ? "No stored lines match." : "No stored lines in this range.";
+  if (!live) return f.text ? "No stored lines match." : "No stored lines in this range.";
+  if (mode.kind !== "live" && total === 0 && status === "live") return "No lines in this time range.";
   if (total > 0) return "No lines match the filter.";
   if (status === "error") return "";
   if (status === "ended") return "The container has no log output yet.";
   return "Waiting for log lines…";
 }
 
-function footerText(mode: Mode, shown: number, buf: LogBuffer, status: string, error: string, paused: number | null, res?: LogSearchResult): string {
-  if (mode.kind === "stored") {
+function footerText(mode: Mode, live: boolean, shown: number, buf: LogBuffer, status: string, error: string, paused: number | null, res?: LogSearchResult): string {
+  if (mode.kind === "stored" || (mode.kind === "range" && !live)) {
     if (!res) return "Searching stored logs…";
     return `${shown.toLocaleString()} stored lines${res.more ? " (newest shown; narrow the search for older ones)" : ""}${res.partial ? " · regex search stopped early" : ""} · ${res.tookMs} ms`;
   }
   if (mode.kind === "jump") return `${shown.toLocaleString()} stored lines around ${new Date(mode.ts).toLocaleString()}`;
-  const base = `${shown.toLocaleString()} of ${buf.total.toLocaleString()} lines`;
+  const since = mode.kind === "since" ? ` since ${new Date(mode.from).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : mode.kind === "range" ? ` from ${new Date(mode.from).toLocaleString()} to ${new Date(mode.to).toLocaleString()}` : "";
+  const base = `${shown.toLocaleString()} of ${buf.total.toLocaleString()} lines${since}`;
   if (status === "error") return `${base} · ${error}`;
   if (status === "ended") return `${base} · stream ended (container stopped)`;
   if (status === "connecting") return `${base} · connecting…`;
@@ -573,7 +703,6 @@ const Row = memo(function Row({ e, open, onToggle, highlight, prefs }: { e: Show
   );
 });
 
-const menuItem = "flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24]";
 
 function Tick({ on }: { on: boolean }) {
   return <span className={clsx("size-4 shrink-0 rounded border text-center text-[11px] leading-[14px]", on ? "border-accent bg-accent text-bg" : "border-[#3f3f46]")}>{on ? "✓" : ""}</span>;
@@ -657,7 +786,7 @@ function Hl({ text, re }: { text: string; re: RegExp | null }) {
 
 /** The container right now: network and disk rates, and CPU and memory with
  * the last hour as small bars (refreshed every 30 s, the numbers live). */
-function LiveStats({ c, compact }: { c: ContainerRow; compact?: boolean }) {
+function LiveStats({ c, compact, host }: { c: ContainerRow; compact?: boolean; host?: { cores: number; ramBytes: number } }) {
   const q = useContainerSeries(c.id);
   const cell = "flex items-center gap-2 rounded-md border border-border px-2.5 py-1 text-[13px]";
   return (
@@ -674,7 +803,9 @@ function LiveStats({ c, compact }: { c: ContainerRow; compact?: boolean }) {
       </span>
       <span className={cell}>
         <span className="text-muted">CPU</span>
-        <span className="tabular w-11 text-right">{Math.round(c.cpu)}%</span>
+        <span className="tabular text-right" title="Share of the whole server's CPU">
+          {c.cpu < 10 ? c.cpu.toFixed(1) : Math.round(c.cpu)}%{host?.cores ? <span className="text-muted"> of {host.cores} cores</span> : null}
+        </span>
         {!compact && (
           <span className="w-24">
             <MiniBars values={q.data?.cpu ?? []} color="#60a5fa" height={16} bars={30} label="CPU, last hour" />
@@ -685,7 +816,11 @@ function LiveStats({ c, compact }: { c: ContainerRow; compact?: boolean }) {
         <span className="text-muted">MEM</span>
         <span className="tabular">
           {bytes(c.mem)}
-          {c.memLimit > 0 && <span className="text-muted"> / {bytes(c.memLimit)}</span>}
+          {c.memLimit > 0 && (!host?.ramBytes || c.memLimit < host.ramBytes * 0.95) ? (
+            <span className="text-muted" title="The container's memory limit"> / {bytes(c.memLimit)} limit</span>
+          ) : host?.ramBytes ? (
+            <span className="text-muted" title="The server's memory"> / {bytes(host.ramBytes)}</span>
+          ) : null}
         </span>
         {!compact && (
           <span className="w-24">
@@ -730,5 +865,333 @@ export function LogPreview({ prefs }: { prefs: LogPrefs }) {
         ))}
       </div>
     </div>
+  );
+}
+
+const menuItem = "flex cursor-pointer items-center gap-2.5 rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24] data-[disabled]:cursor-default data-[disabled]:opacity-50";
+
+function Keys({ k }: { k: string[] }) {
+  return (
+    <span className="ml-auto flex gap-1 pl-4">
+      {k.map((x) => (
+        <kbd key={x} className="rounded border border-border px-1.5 font-mono text-[11px] text-muted">
+          {x}
+        </kbd>
+      ))}
+    </span>
+  );
+}
+
+/** The pane's ⋮ menu, grouped like the shortcuts it lists. */
+function MoreMenu({
+  split,
+  pinned,
+  admin,
+  storesLogs,
+  containerId,
+  shown,
+  on,
+}: {
+  split: boolean;
+  pinned: boolean;
+  admin: boolean;
+  storesLogs: boolean;
+  containerId: number;
+  shown: number;
+  on: Record<"search" | "pin" | "clear" | "download" | "copyLogs" | "copyLink" | "inspect", () => void>;
+}) {
+  const label = "px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-muted";
+  return (
+    <Menu.Root>
+      <Menu.Trigger asChild>
+        <Button size={split ? "sm" : "md"} aria-label="More log actions" className={split ? "" : "w-11 px-0"}>
+          <EllipsisVertical size={16} />
+        </Button>
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content align="end" sideOffset={6} className="z-50 min-w-64 rounded-lg border border-border bg-card p-1 shadow-xl">
+          <Menu.Label className={label}>Logs</Menu.Label>
+          <Menu.Item className={menuItem} onSelect={on.search}>
+            <Search size={15} /> Search <Keys k={["Ctrl", "F"]} />
+          </Menu.Item>
+          <Menu.Item className={menuItem} onSelect={on.pin}>
+            <Pin size={15} /> {pinned ? "Unpin" : "Pin"} <Keys k={["P"]} />
+          </Menu.Item>
+          <Menu.Item className={menuItem} onSelect={on.clear}>
+            <Eraser size={15} /> Clear <Keys k={["Ctrl", "Shift", "L"]} />
+          </Menu.Item>
+          <Menu.Separator className="my-1 h-px bg-divider" />
+          <Menu.Label className={label}>Export</Menu.Label>
+          <Menu.Item className={menuItem} onSelect={on.download}>
+            <Download size={15} /> Download ({shown.toLocaleString()} lines) <Keys k={["D"]} />
+          </Menu.Item>
+          {storesLogs && (
+            <Menu.Item asChild className={menuItem}>
+              <a href={`/api/logs/export?container=${containerId}`} download>
+                <Download size={15} /> All stored lines
+              </a>
+            </Menu.Item>
+          )}
+          <Menu.Item className={menuItem} onSelect={on.copyLogs}>
+            <Copy size={15} /> Copy logs <Keys k={["C"]} />
+          </Menu.Item>
+          <Menu.Item className={menuItem} onSelect={on.copyLink}>
+            <Link2 size={15} /> Copy link to these logs
+          </Menu.Item>
+          <Menu.Separator className="my-1 h-px bg-divider" />
+          <Menu.Label className={label}>Container</Menu.Label>
+          <Menu.Item className={menuItem} onSelect={on.inspect} disabled={!admin} title={admin ? undefined : "Admins only"}>
+            <Info size={15} /> Inspect <Keys k={["I"]} />
+          </Menu.Item>
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+const presets: { label: string; short: string; ms: number }[] = [
+  { label: "Last 15 minutes", short: "15 min", ms: 15 * 60_000 },
+  { label: "Last hour", short: "1 hour", ms: 3_600_000 },
+  { label: "Last 6 hours", short: "6 hours", ms: 6 * 3_600_000 },
+  { label: "Last 24 hours", short: "24 hours", ms: 24 * 3_600_000 },
+];
+
+/** Time range, streams and levels, in one menu next to Live. */
+function RangeMenu({
+  mode,
+  setMode,
+  keeps,
+  filter,
+  setFilter,
+  counts,
+  split,
+}: {
+  mode: Mode;
+  setMode: (m: Mode) => void;
+  keeps: boolean;
+  filter: Filter;
+  setFilter: (f: (old: Filter) => Filter) => void;
+  counts: Record<LogLevel, number>;
+  split: boolean;
+}) {
+  const [custom, setCustom] = useState(false);
+  const label =
+    mode.kind === "live" ? "Live" : mode.kind === "since" ? mode.label : mode.kind === "range" ? "Custom" : mode.kind === "stored" ? "Stored" : "Jump";
+  const head = "px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-muted";
+  const tick = (on: boolean) => <Check size={14} className={on ? "text-text" : "invisible"} aria-hidden />;
+  return (
+    <>
+      <Menu.Root>
+        <Menu.Trigger asChild>
+          <Button size={split ? "sm" : "md"} aria-label="Time range and filters">
+            <Clock size={15} /> {label}
+            <span className="flex gap-0.5" aria-hidden title="Streams shown">
+              <span className={clsx("size-2 rounded-full", filter.stream !== "err" ? "bg-[#60a5fa]" : "bg-[#3f3f46]")} />
+              <span className={clsx("size-2 rounded-full", filter.stream !== "out" ? "bg-bad" : "bg-[#3f3f46]")} />
+            </span>
+            <ChevronDown size={14} className="text-muted" />
+          </Button>
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Content align="start" sideOffset={6} className="z-50 max-h-[80vh] min-w-60 overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-xl">
+            <Menu.Label className={head}>Time range</Menu.Label>
+            <Menu.Item className={menuItem} onSelect={() => setMode({ kind: "live" })}>
+              {tick(mode.kind === "live")} Live
+            </Menu.Item>
+            {presets.map((p) => (
+              <Menu.Item key={p.ms} className={menuItem} onSelect={() => setMode({ kind: "since", from: Date.now() - p.ms, label: p.short })}>
+                {tick(mode.kind === "since" && mode.label === p.short)} {p.label}
+              </Menu.Item>
+            ))}
+            <Menu.Item className={menuItem} onSelect={() => setCustom(true)}>
+              {tick(mode.kind === "range")} <CalendarRange size={15} className="-ml-0.5" /> Custom range…
+            </Menu.Item>
+            <Menu.Separator className="my-1 h-px bg-divider" />
+            <Menu.Label className={head}>Streams</Menu.Label>
+            {(
+              [
+                ["all", "stdout and stderr"],
+                ["out", "Only stdout"],
+                ["err", "Only stderr"],
+              ] as const
+            ).map(([v, text]) => (
+              <Menu.Item key={v} className={menuItem} onSelect={(e) => (e.preventDefault(), setFilter((f) => ({ ...f, stream: v })))}>
+                {tick(filter.stream === v)} {text}
+              </Menu.Item>
+            ))}
+            <Menu.Separator className="my-1 h-px bg-divider" />
+            <Menu.Label className={head}>Levels</Menu.Label>
+            <Menu.Item className={menuItem} onSelect={(e) => (e.preventDefault(), setFilter((f) => ({ ...f, levels: null })))}>
+              {tick(filter.levels === null)} All levels
+            </Menu.Item>
+            {ALL_LEVELS.map((l) => {
+              const on = filter.levels === null || filter.levels.includes(l);
+              return (
+                <Menu.CheckboxItem
+                  key={l || "unknown"}
+                  checked={on}
+                  className={menuItem}
+                  onSelect={(e) => e.preventDefault()}
+                  onCheckedChange={() =>
+                    setFilter((f) => {
+                      // Unticking one level while all show keeps the others.
+                      const cur = f.levels ?? ALL_LEVELS;
+                      const next = cur.includes(l) ? cur.filter((x) => x !== l) : [...cur, l];
+                      return { ...f, levels: next.length === ALL_LEVELS.length ? null : next };
+                    })
+                  }
+                >
+                  {tick(on)}
+                  <span className={clsx("min-w-0 flex-1", levelText[l])}>{levelLabel[l]}</span>
+                  <span className="tabular text-xs text-muted">{counts[l].toLocaleString()}</span>
+                </Menu.CheckboxItem>
+              );
+            })}
+          </Menu.Content>
+        </Menu.Portal>
+      </Menu.Root>
+      {custom && (
+        <CustomRange
+          keeps={keeps}
+          onClose={() => setCustom(false)}
+          onPick={(from, to) => {
+            setMode({ kind: "range", from, to });
+            setCustom(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** From and to, in local time. Without stored logs only what Docker still
+ * has can be shown (the tail since "from", cut at "to"). */
+function CustomRange({ keeps, onClose, onPick }: { keeps: boolean; onClose: () => void; onPick: (from: number, to: number) => void }) {
+  const local = (ms: number) => {
+    const d = new Date(ms - new Date().getTimezoneOffset() * 60_000);
+    return d.toISOString().slice(0, 16);
+  };
+  const [from, setFrom] = useState(local(Date.now() - 3_600_000));
+  const [to, setTo] = useState(local(Date.now()));
+  const [error, setError] = useState("");
+  return (
+    <Modal open onOpenChange={(o) => !o && onClose()} title="Custom range" description={keeps ? "Read from stored logs." : "This container's logs aren't stored, so this shows what Docker still has: up to 5,000 lines from the start, cut at the end."}>
+      <form
+        className="mt-4 space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const f = new Date(from).getTime();
+          const t = new Date(to).getTime();
+          if (Number.isNaN(f) || Number.isNaN(t) || t <= f) {
+            setError("Pick a start before the end.");
+            return;
+          }
+          onPick(f, t);
+        }}
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block text-[15px]">
+            From
+            <input type="datetime-local" required value={from} onChange={(e) => setFrom(e.target.value)} className="mt-1.5 h-11 w-full rounded-lg border border-border bg-input px-3 [color-scheme:dark]" />
+          </label>
+          <label className="block text-[15px]">
+            To
+            <input type="datetime-local" required value={to} onChange={(e) => setTo(e.target.value)} className="mt-1.5 h-11 w-full rounded-lg border border-border bg-input px-3 [color-scheme:dark]" />
+          </label>
+        </div>
+        {error && (
+          <p role="alert" className="text-sm text-bad">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-3">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary">
+            Show
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** `docker inspect` for the container, with secret-looking environment
+ * values already masked by the agent. */
+function InspectDialog({ containerId, name, onClose }: { containerId: number; name: string; onClose: () => void }) {
+  const q = useQuery({ queryKey: ["inspect", containerId], queryFn: () => api<unknown>(`/api/containers/${containerId}/inspect`), staleTime: 0, retry: false });
+  const text = q.data ? JSON.stringify(q.data, null, 2) : "";
+  return (
+    <Modal open onOpenChange={(o) => !o && onClose()} title={`Inspect ${name}`} description="docker inspect, with environment values that look like secrets masked on the server." wide>
+      <div className="mt-4">
+        {q.isLoading ? (
+          <p className="text-sm text-muted">Asking the agent…</p>
+        ) : q.error ? (
+          <p role="alert" className="text-sm text-bad">
+            {q.error instanceof Error ? q.error.message : "Could not inspect"}
+          </p>
+        ) : (
+          <>
+            <pre className="max-h-[60vh] overflow-auto rounded-lg border border-border bg-[#0b0b0d] p-3 font-mono text-[12.5px] leading-5 text-[#d4d4d8]">{text}</pre>
+            <div className="mt-3 flex justify-end">
+              <Button size="sm" onClick={() => navigator.clipboard?.writeText(text).catch(() => {})}>
+                <Copy size={14} /> Copy
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** The Docker containers that had this name: the current one, and the ones
+ * it replaced (compose up, an update). An earlier one's logs come from the
+ * log store, if logs were kept; Docker removed them with the container. */
+function History({ containerId, keeps, now, onPick, onCurrent }: { containerId: number; keeps: boolean; now: number; onPick: (from: number, to: number) => void; onCurrent: () => void }) {
+  const q = useQuery({
+    queryKey: ["instances", containerId],
+    queryFn: () => api<ContainerInstance[]>(`/api/containers/${containerId}/instances`),
+    refetchInterval: 60_000,
+  });
+  const list = q.data ?? [];
+  if (list.length < 2) return null;
+  const stateColor = (st: string) => (st === "running" ? "text-ok" : st === "removed" ? "text-muted" : "text-bad");
+  return (
+    <Menu.Root>
+      <Menu.Trigger
+        className="flex h-7 items-center gap-1 rounded-full border border-border bg-[#27272a] px-2 text-[13px] font-semibold text-text hover:border-[#3f3f46]"
+        aria-label={`${list.length} containers have had this name`}
+        title="Earlier containers with this name"
+      >
+        {list.length} <ChevronDown size={13} />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content align="start" sideOffset={6} className="z-50 w-80 rounded-lg border border-border bg-card p-1 shadow-xl">
+          <Menu.Label className="px-3 pb-1 pt-2 text-[13px] text-muted">{list.length} containers have had this name</Menu.Label>
+          {list.map((x) => (
+            <Menu.Item
+              key={x.dockerId}
+              disabled={!x.current && !keeps}
+              className={clsx(menuItem, "items-start")}
+              onSelect={() => (x.current ? onCurrent() : onPick(x.created ? Math.min(x.created * 1000, x.firstSeen) : x.firstSeen - 60_000, x.lastSeen))}
+              title={!x.current && !keeps ? "Its logs went with it: turn on log storage to keep the logs of replaced containers" : x.image}
+            >
+              <span className={clsx("mt-1.5 size-2 shrink-0 rounded-full", x.state === "running" ? "bg-ok" : x.state === "removed" ? "bg-[#52525b]" : "bg-bad")} aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-mono">{x.dockerId.slice(0, 12)}</span>
+                <span className="block truncate text-xs text-muted">{x.image}</span>
+              </span>
+              <span className="shrink-0 text-right text-xs">
+                <span className={clsx("block", stateColor(x.state))}>{x.current ? `${x.state} · now` : x.state}</span>
+                <span className="block text-muted">{timeAgo(x.firstSeen, now)}</span>
+              </span>
+            </Menu.Item>
+          ))}
+          {!keeps && <p className="px-3 pb-2 pt-1 text-xs text-muted">Docker deletes a container's logs with it. Turn on log storage for this server to read replaced containers' logs.</p>}
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }

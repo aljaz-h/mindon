@@ -164,6 +164,7 @@ func (s *Store) Prune(ctx context.Context, at time.Time, r Retention) error {
 		{`DELETE FROM metrics_container_1h WHERE ts < ?`, n - r.Hour.Milliseconds()},
 		{`DELETE FROM metrics_detail_1m WHERE ts < ?`, n - r.Minute.Milliseconds()},
 		{`DELETE FROM metrics_detail_1h WHERE ts < ?`, n - r.Hour.Milliseconds()},
+		{`DELETE FROM container_instances WHERE state = 'removed' AND last_seen < ?`, n - r.Events.Milliseconds()},
 		{`DELETE FROM events WHERE ts < ?`, n - r.Events.Milliseconds()},
 		{`DELETE FROM sessions WHERE expires_at < ?`, n},
 		{`DELETE FROM systems WHERE status = 'pending' AND id IN (SELECT system_id FROM enrollment_tokens WHERE used_at IS NULL AND expires_at < ?)`, n},

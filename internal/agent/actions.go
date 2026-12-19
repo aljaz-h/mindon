@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,6 +19,18 @@ func (c *Controller) runAction(ctx context.Context, req protocol.ActionRun) prot
 	res := protocol.ActionResult{ID: req.ID}
 	fail := func(err error) protocol.ActionResult {
 		res.Error = err.Error()
+		return res
+	}
+	if req.Action == protocol.ActionInspect && c.docker != nil {
+		raw, err := c.docker.InspectRaw(ctx, req.DockerID)
+		if err != nil {
+			return fail(err)
+		}
+		out, err := redactInspect(raw)
+		if err != nil {
+			return fail(err)
+		}
+		res.OK, res.Message = true, string(out)
 		return res
 	}
 	switch {
@@ -195,4 +209,22 @@ func splitNetworks(raw map[string]any, mode string) (string, map[string]any) {
 func str(v any) string {
 	s, _ := v.(string)
 	return s
+}
+
+var secretEnv = regexp.MustCompile(`(?i)(pass|secret|token|key|credential|auth|private|cookie|session|dsn|salt)`)
+
+// redactInspect masks the values of environment variables whose names look
+// like secrets, so `docker inspect` can be shown without leaking them.
+func redactInspect(v map[string]any) ([]byte, error) {
+	if cfg, ok := v["Config"].(map[string]any); ok {
+		if env, ok := cfg["Env"].([]any); ok {
+			for i, e := range env {
+				s, _ := e.(string)
+				if name, _, found := strings.Cut(s, "="); found && secretEnv.MatchString(name) {
+					env[i] = name + "=••••••"
+				}
+			}
+		}
+	}
+	return json.MarshalIndent(v, "", "  ")
 }

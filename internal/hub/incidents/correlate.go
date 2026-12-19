@@ -389,10 +389,10 @@ func (c *Correlator) logs(ctx context.Context, ct containerRef, f *facts) []stor
 		if lvl == "" {
 			lvl = logparse.Detect(l.Stream, l.Msg)
 		}
-		if logparse.Rank(lvl) < logparse.Rank(logparse.Warn) {
+		if logparse.Severity(lvl) < logparse.Severity(logparse.Warn) {
 			continue
 		}
-		rk := logparse.Rank(lvl)
+		rk := logparse.Severity(lvl)
 		if n := len(groups); n > 0 && l.TS-lines[groups[n-1].last].TS <= 2000 && i-groups[n-1].last <= 3 {
 			groups[n-1].last = i
 			groups[n-1].rank = max(groups[n-1].rank, rk)
@@ -408,7 +408,7 @@ func (c *Correlator) logs(ctx context.Context, ct containerRef, f *facts) []stor
 	// error groups and 6 in all, back in time order.
 	var errs, warns []group
 	for _, g := range groups {
-		if g.rank >= logparse.Rank(logparse.Error) {
+		if g.rank >= logparse.Severity(logparse.Error) {
 			errs = append(errs, g)
 		} else {
 			warns = append(warns, g)
@@ -432,13 +432,13 @@ func (c *Correlator) logs(ctx context.Context, ct containerRef, f *facts) []stor
 			detail = append(detail, time.UnixMilli(l.TS).UTC().Format("15:04:05.000")+"  "+l.Msg)
 		}
 		head := lines[g.first].Msg
-		if g.rank >= logparse.Rank(logparse.Error) {
+		if g.rank >= logparse.Severity(logparse.Error) {
 			for _, l := range lines[g.first : g.last+1] {
 				lvl := l.Level
 				if lvl == "" {
 					lvl = logparse.Detect(l.Stream, l.Msg)
 				}
-				if logparse.Rank(lvl) >= logparse.Rank(logparse.Error) {
+				if logparse.Severity(lvl) >= logparse.Severity(logparse.Error) {
 					f.logErrors[ct.Name] = l.Msg
 					break
 				}

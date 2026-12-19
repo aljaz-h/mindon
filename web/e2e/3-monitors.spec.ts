@@ -9,7 +9,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Username or email").fill("admin@example.com");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 }
 
 test("HTTP monitor, push monitor, webhook channel and a public status page", async ({ page, browser, baseURL }) => {

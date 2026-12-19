@@ -239,10 +239,14 @@ type LogsChunk struct {
 
 // Container actions.
 const (
-	ActionStart        = "start"
-	ActionStop         = "stop"
-	ActionRestart      = "restart"
-	ActionRemove       = "remove"
+	ActionStart   = "start"
+	ActionStop    = "stop"
+	ActionRestart = "restart"
+	ActionRemove  = "remove"
+	// ActionInspect returns `docker inspect` as JSON in Message, with
+	// secret-looking environment values masked. It changes nothing, so
+	// agents answer it even with actions turned off.
+	ActionInspect      = "inspect"
 	ActionPullRecreate = "pull_recreate"
 )
 

@@ -68,6 +68,8 @@ var routeTable = []apiRoute{
 	{method: "DELETE", path: "/api/systems/{id}", tag: "Servers", summary: "Remove a server and revoke its agent key", auth: "admin"},
 	{method: "GET", path: "/api/systems/{id}/metrics", tag: "Servers", summary: "Host metric history", auth: "viewer", out: store.HostSeries{}, query: []string{"range"}},
 	{method: "GET", path: "/api/systems/{id}/container-metrics", tag: "Servers", summary: "CPU and memory history of every container on a server", auth: "viewer", out: store.SystemContainerSeries{}, query: []string{"range"}},
+	{method: "GET", path: "/api/containers/{id}/instances", tag: "Containers", summary: "Docker containers that had this name: the current one and those it replaced", auth: "viewer", out: []store.ContainerInstance{}},
+	{method: "GET", path: "/api/containers/{id}/inspect", tag: "Containers", summary: "docker inspect, with secret-looking environment values masked", auth: "admin"},
 	{method: "GET", path: "/api/security", tag: "Hub", summary: "Security overview: sign-in, two-factor use, proxies, container actions", auth: "admin", out: securityOverview{}},
 	{method: "GET", path: "/api/systems/{id}/detail", tag: "Servers", summary: "Detail series: CPU states and cores, disks, filesystems or interfaces", auth: "viewer", out: store.DetailSeries{}, query: []string{"group", "range"}},
 	{method: "PUT", path: "/api/systems/{id}/settings", tag: "Servers", summary: "Container actions and log storage switches", auth: "admin", in: store.SystemSettings{}, out: store.System{}},

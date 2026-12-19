@@ -236,3 +236,19 @@ CPU states and cores, per-disk I/O, filesystems and interfaces differ per machin
 ## Following replaced containers
 
 A container recreated under the same name keeps its row (and so its log pane), but gets a new Docker id the hub learns from the next sample. The browser retries an ended stream every few seconds while the container shows as running, instead of backing off to 30 seconds, so the pane picks the new container up within one sample.
+
+## Pausing a server
+
+Pause drops a server's samples at the hub instead of telling the agent to stop: the connection stays up, so resuming is instant and needs nothing on the server, and the agent's actions and logs keep working. The live view is cleared on pause so nothing stale is shown or alerted on, and alert rules leave paused servers out entirely, which resolves what had fired for them.
+
+## Fatal and trace without rewriting stored logs
+
+Stored lines keep their level as a number, and 1–4 already meant debug–error. Fatal and trace became 5 and 6 instead of renumbering, so day files written before keep their meaning; "at least" comparisons use a separate severity order (trace < debug < … < error < fatal), and stored searches filter by explicit sets of numbers.
+
+## Inspect masks secrets on the agent
+
+`docker inspect` is useful mostly for mounts, networks, labels and the restart policy, but it also carries every environment variable. The agent replaces values of variables whose names look secret (password, token, key, secret, credential, auth, …) before answering, so they never reach the hub or a browser. Inspect is read-only, so it works with container actions off; it is admin-only and audited.
+
+## Container history
+
+The containers table keeps one row per name, so a replaced container keeps its log pane and history. Each Docker id seen under a name is recorded once (one insert-if-new per sample); when a new id appears the older ones are marked removed with the time they were last seen. Docker deletes a removed container's logs, so an earlier container's logs come from the log store, read for its lifetime.

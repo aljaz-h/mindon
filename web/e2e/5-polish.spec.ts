@@ -26,7 +26,7 @@ async function signIn(page: Page, email: string, password: string) {
 
 test("admin adds a user who turns on two-factor sign-in", async ({ page, browser }) => {
   await signIn(page, "admin@example.com", "correct-horse");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 
   await page.goto("/settings?tab=users");
   await page.getByRole("button", { name: "Add user" }).click();
@@ -51,7 +51,7 @@ test("admin adds a user who turns on two-factor sign-in", async ({ page, browser
   await other.getByRole("button", { name: "Save and continue" }).click();
 
   // Then sees no admin tabs, and enrols an authenticator.
-  await expect(other.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(other.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   await other.goto("/settings");
   await expect(other.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Users" })).toHaveCount(0);
   await expect(other.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Security" })).toHaveCount(0);
@@ -75,7 +75,7 @@ test("admin adds a user who turns on two-factor sign-in", async ({ page, browser
   await expect(other.getByRole("alert")).toBeVisible();
   await other.getByLabel("Code").fill(totp(secret, step));
   await other.getByRole("button", { name: "Verify" }).click();
-  await expect(other.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(other.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 
   // The admin sees the badge.
   await page.reload();
@@ -84,7 +84,7 @@ test("admin adds a user who turns on two-factor sign-in", async ({ page, browser
 
 test("an API key reads /metrics and the OpenAPI spec", async ({ page, request }) => {
   await signIn(page, "admin@example.com", "correct-horse");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   await page.goto("/settings?tab=api");
   await page.getByRole("button", { name: "New key" }).click();
   await page.getByLabel("Name").fill("Prometheus");
@@ -113,7 +113,7 @@ test("an API key reads /metrics and the OpenAPI spec", async ({ page, request })
 
 test("back up now and run actions from the palette", async ({ page }) => {
   await signIn(page, "admin@example.com", "correct-horse");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   await page.goto("/settings?tab=backups");
   await page.getByRole("button", { name: "Back up now" }).click();
   await expect(page.getByText(/mindon-\d{8}-\d{6}\.db\.gz · /)).toBeVisible();

@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/aljaz-h/mindon/internal/protocol"
 )
 
 func TestDetailSeriesAndRollup(t *testing.T) {
@@ -71,4 +73,32 @@ func keysOf[V any](m map[string]V) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestContainerInstancesTrackRecreation(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	if err := s.EnsureLocalSystem(ctx, "local", "nas"); err != nil {
+		t.Fatal(err)
+	}
+	sample := func(ts int64, dockerID, image string) int64 {
+		ids, err := s.SaveContainerMetrics(ctx, "local", ts, protocol.ContainerMetrics{Containers: []protocol.ContainerStat{{DockerID: dockerID, Name: "web", Image: image, State: "running"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids["web"]
+	}
+	id := sample(1000, "aaa", "web:1")
+	sample(2000, "aaa", "web:1")
+	sample(3000, "bbb", "web:2") // recreated, e.g. by compose after a pull
+	list, err := s.ContainerInstances(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].DockerID != "bbb" || !list[0].Current || list[1].DockerID != "aaa" || list[1].Current {
+		t.Fatalf("instances %+v", list)
+	}
+	if list[1].State != StateRemoved || list[1].LastSeen != 3000 || list[1].FirstSeen != 1000 || list[1].Image != "web:1" {
+		t.Fatalf("old instance %+v", list[1])
+	}
 }

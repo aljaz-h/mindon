@@ -1,7 +1,10 @@
 // Log lines as the viewer keeps them: grouped stack traces, level counts,
 // filtering. Pure code, so it is unit-tested without a browser.
 
-export type LogLevel = "error" | "warn" | "info" | "debug" | "";
+export type LogLevel = "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "";
+
+/** Every level, most severe first; "" is "unknown". */
+export const ALL_LEVELS: LogLevel[] = ["fatal", "error", "warn", "info", "debug", "trace", ""];
 
 /** A line as the hub sends it. */
 export interface WireLine {
@@ -21,7 +24,9 @@ export interface Entry {
   cont: string[];
 }
 
-const LEVEL_RANK: Record<LogLevel, number> = { "": 0, debug: 1, info: 2, warn: 3, error: 4 };
+const LEVEL_RANK: Record<LogLevel, number> = { "": 0, trace: 1, debug: 2, info: 3, warn: 4, error: 5, fatal: 6 };
+
+const zeroCounts = (): Record<LogLevel, number> => ({ "": 0, trace: 0, debug: 0, info: 0, warn: 0, error: 0, fatal: 0 });
 
 /**
  * Continuation lines belong to the entry above: indented lines ("    at foo",
@@ -37,7 +42,7 @@ export const MAX_ENTRIES = 20_000;
 
 export class LogBuffer {
   entries: Entry[] = [];
-  counts: Record<LogLevel, number> = { "": 0, debug: 0, info: 0, warn: 0, error: 0 };
+  counts: Record<LogLevel, number> = zeroCounts();
   total = 0;
   lastTs = 0;
   version = 0;
@@ -82,7 +87,7 @@ export class LogBuffer {
 
   clear() {
     this.entries = [];
-    this.counts = { "": 0, debug: 0, info: 0, warn: 0, error: 0 };
+    this.counts = zeroCounts();
     this.total = 0;
     this.lastTs = 0;
     this.version++;
@@ -92,7 +97,17 @@ export class LogBuffer {
 export interface Filter {
   text: string;
   regex: boolean;
-  level: LogLevel | "all";
+  /** The levels shown; null shows all. */
+  levels: LogLevel[] | null;
+  /** stdout, stderr or both. */
+  stream: "all" | "out" | "err";
+}
+
+export const noFilter: Filter = { text: "", regex: false, levels: null, stream: "all" };
+
+/** True when a filter hides anything. */
+export function filtering(f: Filter): boolean {
+  return !!f.text || f.levels !== null || f.stream !== "all";
 }
 
 /** Builds a matcher; returns an error message for an invalid regex. */
@@ -105,9 +120,11 @@ export function compileFilter(f: Filter): { test: (e: Entry) => boolean; highlig
       return { test: () => false, highlight: null, error: e instanceof Error ? e.message : "invalid regular expression" };
     }
   }
-  const level = f.level;
+  const levels = f.levels ? new Set(f.levels) : null;
+  const stream = f.stream;
   const test = (e: Entry) => {
-    if (level !== "all" && e.level !== level) return false;
+    if (levels && !levels.has(e.level)) return false;
+    if (stream !== "all" && e.stream !== stream) return false;
     if (!re) return true;
     if (re.test(e.msg)) return true;
     return e.cont.some((c) => re!.test(c));

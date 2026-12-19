@@ -17,7 +17,9 @@ import { hostOf, layout, move, tileLookup, type TileLive } from "../lib/start";
 import type { StartGroup, StartPage as StartData, StartSettings, StartTile, TileSuggestion } from "../lib/types";
 
 /** Service tiles with live status from linked monitors and containers. */
-export function StartPage() {
+/** The start page's tiles. On its own it has a page header; embedded in the
+ * dashboard it is a "Services" section with its own edit button. */
+export function StartPage({ embedded = false }: { embedded?: boolean } = {}) {
   const q = useStart();
   const me = useMe();
   const containers = useContainers();
@@ -37,30 +39,37 @@ export function StartPage() {
   const sections = data ? layout(data.groups, data.tiles) : [];
   const title = data?.settings.title || t("start.title");
 
+  const actions =
+    editor && data ? (
+      <div className="flex gap-3">
+        {editing && (
+          <Button size={embedded ? "sm" : "md"} onClick={() => setTile({ groupId: 0, public: true })}>
+            <Plus size={16} /> {t("start.addTile")}
+          </Button>
+        )}
+        <Button size={embedded ? "sm" : "md"} variant={editing ? "primary" : "secondary"} onClick={() => setEditing(!editing)}>
+          {editing ? t("start.done") : (
+            <>
+              <Pencil size={16} /> {embedded ? t("start.editServices") : t("common.edit")}
+            </>
+          )}
+        </Button>
+      </div>
+    ) : undefined;
+
   return (
     <>
-      <PageHeader
-        title={title}
-        subtitle={data?.settings.public ? <PublicLink settings={data.settings} /> : undefined}
-        primary={
-          editor && data ? (
-            <div className="flex gap-3">
-              {editing && (
-                <Button onClick={() => setTile({ groupId: 0, public: true })}>
-                  <Plus size={16} /> {t("start.addTile")}
-                </Button>
-              )}
-              <Button variant={editing ? "primary" : "secondary"} onClick={() => setEditing(!editing)}>
-                {editing ? t("start.done") : (
-                  <>
-                    <Pencil size={16} /> {t("common.edit")}
-                  </>
-                )}
-              </Button>
-            </div>
-          ) : undefined
-        }
-      />
+      {embedded ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex items-center gap-3 text-[20px] font-semibold">
+            {t("start.services")}
+            {data?.settings.public && <span className="text-[14px] font-normal text-muted"><PublicLink settings={data.settings} /></span>}
+          </h2>
+          {actions}
+        </div>
+      ) : (
+        <PageHeader title={title} subtitle={data?.settings.public ? <PublicLink settings={data.settings} /> : undefined} primary={actions} />
+      )}
       {q.error && <ErrorBox error={q.error} />}
       {!data ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -71,7 +80,17 @@ export function StartPage() {
       ) : (
         <div className="grid gap-8">
           {editing && <Suggestions data={data} />}
-          {data.tiles.length === 0 && !editing && (
+          {data.tiles.length === 0 && !editing && embedded && (
+            <Card className="flex flex-wrap items-center justify-between gap-4 px-6 py-5">
+              <p className="text-[15px] text-muted">{t("start.emptyExplain")}</p>
+              {editor && (
+                <Button variant="primary" onClick={() => setEditing(true)}>
+                  <Sparkles size={16} /> {t("start.emptyAction")}
+                </Button>
+              )}
+            </Card>
+          )}
+          {data.tiles.length === 0 && !editing && !embedded && (
             <Card>
               <EmptyState
                 icon={<LayoutGrid size={28} />}

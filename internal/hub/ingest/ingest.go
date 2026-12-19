@@ -86,6 +86,42 @@ type Service struct {
 
 	detailMu sync.Mutex
 	detail   map[string]*detailAcc // systemID -> the minute being collected
+
+	pausedMu sync.RWMutex
+	paused   map[string]bool
+}
+
+// LoadPaused reads which servers are paused; call once at start.
+func (s *Service) LoadPaused(ctx context.Context) error {
+	systems, err := s.st.Systems(ctx)
+	if err != nil {
+		return err
+	}
+	s.pausedMu.Lock()
+	defer s.pausedMu.Unlock()
+	for _, x := range systems {
+		s.paused[x.ID] = x.Paused
+	}
+	return nil
+}
+
+// SetPaused starts or stops dropping a server's samples. A paused server's
+// live view is cleared, so nothing stale is shown or alerted on.
+func (s *Service) SetPaused(systemID string, paused bool) {
+	s.pausedMu.Lock()
+	s.paused[systemID] = paused
+	s.pausedMu.Unlock()
+	if paused {
+		s.mu.Lock()
+		delete(s.snaps, systemID)
+		s.mu.Unlock()
+	}
+}
+
+func (s *Service) isPaused(systemID string) bool {
+	s.pausedMu.RLock()
+	defer s.pausedMu.RUnlock()
+	return s.paused[systemID]
 }
 
 // detailAcc averages one minute of detail samples before they are stored.
@@ -98,7 +134,7 @@ type detailAcc struct {
 // New creates the ingest service.
 func New(st *store.Store, broker *live.Broker, log *slog.Logger) *Service {
 	return &Service{st: st, live: broker, log: log, snaps: map[string]*Snapshot{}, health: map[string]string{},
-		images: map[string]map[string]store.ImageState{}, started: time.Now(), detail: map[string]*detailAcc{}}
+		images: map[string]map[string]store.ImageState{}, started: time.Now(), detail: map[string]*detailAcc{}, paused: map[string]bool{}}
 }
 
 // Snapshot returns a copy of a system's latest state.
@@ -194,6 +230,9 @@ func (s *Service) Handle(ctx context.Context, systemID string, env protocol.Enve
 	ts := env.TS
 	if ts == 0 || ts > time.Now().Add(time.Minute).UnixMilli() {
 		ts = time.Now().UnixMilli() // never trust a clock from the future
+	}
+	if s.isPaused(systemID) && (env.Type == protocol.TypeMetricsHost || env.Type == protocol.TypeMetricsContainers) {
+		return nil // paused: the agent stays connected, its samples are dropped
 	}
 	switch env.Type {
 	case protocol.TypeMetricsHost:

@@ -191,3 +191,52 @@ func TestSearchBenchmark(t *testing.T) {
 		}
 	}
 }
+
+func TestLevelSetsAndStreams(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ts := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC).UnixMilli()
+	lines := []Line{
+		{ContainerID: 1, TS: ts, Stream: "out", Level: "trace", Msg: "enter handler"},
+		{ContainerID: 1, TS: ts + 1, Stream: "out", Level: "info", Msg: "handler done"},
+		{ContainerID: 1, TS: ts + 2, Stream: "err", Level: "error", Msg: "handler failed"},
+		{ContainerID: 1, TS: ts + 3, Stream: "err", Level: "fatal", Msg: "handler crashed"},
+		{ContainerID: 1, TS: ts + 4, Stream: "out", Level: "", Msg: "handler plain"},
+	}
+	if _, err := s.Append(ctx, lines); err != nil {
+		t.Fatal(err)
+	}
+	msgs := func(q Query) []string {
+		r, err := s.Search(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, l := range r.Lines {
+			out = append(out, l.Level+":"+l.Msg)
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		q    Query
+		want int
+	}{
+		"min error includes fatal, not trace": {Query{MinLevel: "error"}, 2},
+		"min error with text":                 {Query{MinLevel: "error", Text: "handler"}, 2},
+		"set trace and unknown":               {Query{Levels: []string{"trace", ""}}, 2},
+		"set with text":                       {Query{Levels: []string{"fatal"}, Text: "handler"}, 1},
+		"stderr only":                         {Query{Stream: "err"}, 2},
+		"stdout info":                         {Query{Stream: "out", Levels: []string{"info"}}, 1},
+	} {
+		if got := msgs(c.q); len(got) != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if got := msgs(Query{Levels: []string{"fatal"}}); len(got) != 1 || got[0] != "fatal:handler crashed" {
+		t.Errorf("fatal reads back as %v", got)
+	}
+}

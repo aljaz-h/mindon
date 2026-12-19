@@ -18,13 +18,13 @@ func TestDetect(t *testing.T) {
 		{"out", `[WARN] heap usage 1.71 GB`, Warn},
 		{"out", `WARNING: no swap limit support`, Warn},
 		{"out", `2024-05-01 10:00:00.123 UTC [1] LOG:  checkpoint starting`, Info},
-		{"out", `2024-05-01 10:00:00.123 UTC [1] FATAL:  password authentication failed`, Error},
+		{"out", `2024-05-01 10:00:00.123 UTC [1] FATAL:  password authentication failed`, Fatal},
 		{"out", `E0501 10:00:00.000000       1 controller.go:12] sync failed`, Error},
 		{"out", `INFO:     Uvicorn running on http://0.0.0.0:8000`, Info},
 		{"out", `12:00:01 DEBUG cache miss key=thumb`, Debug},
 		{"out", `there was no error today`, ""},
 		{"out", `GET /v1/photos 200 41ms`, ""},
-		{"err", `panic: runtime error: index out of range`, Error},
+		{"err", `panic: runtime error: index out of range`, Fatal},
 		{"err", `some text on stderr`, Error},
 		{"err", `[INFO] started on stderr`, Info},
 	}
@@ -40,5 +40,30 @@ func TestRank(t *testing.T) {
 		if FromRank(Rank(l)) != l {
 			t.Errorf("round trip %q", l)
 		}
+	}
+}
+
+func TestTraceFatalAndOrder(t *testing.T) {
+	for _, c := range []struct{ msg, want string }{
+		{`{"level":"trace","msg":"x"}`, Trace},
+		{`{"level":60,"msg":"x"}`, Fatal},
+		{`{"level":10,"msg":"x"}`, Trace},
+		{`{"level":20,"msg":"x"}`, Debug},
+		{"TRACE entering handler", Trace},
+		{"[critical] disk gone", Fatal},
+	} {
+		if got := Detect("out", c.msg); got != c.want {
+			t.Errorf("Detect(%q) = %q, want %q", c.msg, got, c.want)
+		}
+	}
+	// Stored numbers keep their old meaning; severity orders trace lowest.
+	if Rank(Error) != 4 || Rank(Fatal) != 5 || Rank(Trace) != 6 || FromRank(6) != Trace {
+		t.Fatal("stored level numbers changed")
+	}
+	if !(Severity(Trace) < Severity(Debug) && Severity(Error) < Severity(Fatal)) {
+		t.Fatal("severity order")
+	}
+	if got := AtLeast(Error); len(got) != 2 || got[0] != 4 || got[1] != 5 {
+		t.Fatalf("AtLeast(error) = %v", got)
 	}
 }

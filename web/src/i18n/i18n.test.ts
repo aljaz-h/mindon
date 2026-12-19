@@ -15,6 +15,6 @@ describe("t", () => {
     expect(t("nav.overview")).toBe("Übersicht");
     expect(t("nav.servers")).toBe("Servers");
     setLocale("xx");
-    expect(t("nav.overview")).toBe("Overview");
+    expect(t("nav.overview")).toBe("Dashboard");
   });
 });

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -162,6 +163,49 @@ func (s *Server) containerAction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// containerInstances lists the Docker containers that had this container's
+// name: the current one and the ones replaced before it.
+func (s *Server) containerInstances(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.target(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.Store.ContainerInstances(r.Context(), t.Container.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load container history")
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+// containerInspect returns `docker inspect` for a container, with secret
+// looking environment values masked by the agent. Admins only; it changes
+// nothing, so it works with container actions off.
+func (s *Server) containerInspect(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.target(w, r)
+	if !ok {
+		return
+	}
+	target := t.System.Name + "/" + t.Container.Name
+	res, err := s.Relay.Run(r.Context(), t.System.ID, protocol.ActionRun{Action: protocol.ActionInspect, DockerID: t.Container.DockerID}, 15*time.Second)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if !res.OK {
+		msg := res.Error
+		if strings.Contains(msg, "unknown action") {
+			msg = "the agent on " + t.System.Name + " is too old to inspect containers: update it"
+		}
+		writeError(w, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	s.audit(r, "container.inspect", target, "", true)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(res.Message))
+}
+
 // containerShell bridges a browser terminal (xterm.js) to a shell in the
 // container. Binary frames carry keystrokes and output; text frames carry
 // {"type":"resize","cols":…,"rows":…} from the browser and
@@ -266,6 +310,7 @@ func (s *Server) updateSystemSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ActionsEnabled *bool `json:"actionsEnabled"`
 		LogStorage     *bool `json:"logStorage"`
+		Paused         *bool `json:"paused"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -277,7 +322,7 @@ func (s *Server) updateSystemSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "system not found")
 		return
 	}
-	if err := s.Store.UpdateSystemSettings(r.Context(), id, store.SystemSettings{ActionsEnabled: in.ActionsEnabled, LogStorage: in.LogStorage}); err != nil {
+	if err := s.Store.UpdateSystemSettings(r.Context(), id, store.SystemSettings{ActionsEnabled: in.ActionsEnabled, LogStorage: in.LogStorage, Paused: in.Paused}); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not save settings")
 		return
 	}
@@ -286,6 +331,10 @@ func (s *Server) updateSystemSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.LogStorage != nil {
 		s.audit(r, "system.log_storage", sys.Name, onOff(*in.LogStorage), true)
+	}
+	if in.Paused != nil {
+		s.Ingest.SetPaused(id, *in.Paused)
+		s.audit(r, "system.pause", sys.Name, onOff(*in.Paused), true)
 	}
 	s.Logs.Reconcile()
 	sys, _ = s.Store.System(r.Context(), id)

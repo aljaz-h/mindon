@@ -3,7 +3,7 @@
 export const en = {
   // Navigation
   "nav.main": "Main",
-  "nav.overview": "Overview",
+  "nav.overview": "Dashboard",
   "nav.servers": "Servers",
   "nav.containers": "Containers",
   "nav.logs": "Logs",
@@ -309,6 +309,8 @@ export const en = {
   "common.saving": "Saving…",
   "common.never": "never",
   "start.title": "Start",
+  "start.services": "Services",
+  "start.editServices": "Edit services",
   "start.addTile": "Add tile",
   "start.add": "Add",
   "start.done": "Done",

@@ -6,15 +6,20 @@ import (
 	"strings"
 )
 
-// Levels, from least to most severe. Empty means unknown.
+// Levels. Empty means unknown.
 const (
+	Trace = "trace"
 	Debug = "debug"
 	Info  = "info"
 	Warn  = "warn"
 	Error = "error"
+	Fatal = "fatal"
 )
 
-// Rank orders levels for "at least" filters: unknown 0 … error 4.
+// Rank is the number a level is stored as: unknown 0, debug 1, info 2,
+// warn 3, error 4, then fatal 5 and trace 6, added later, so stored logs
+// written before them still read the same. Compare severities with
+// Severity, not Rank.
 func Rank(level string) int {
 	switch level {
 	case Debug:
@@ -25,13 +30,53 @@ func Rank(level string) int {
 		return 3
 	case Error:
 		return 4
+	case Fatal:
+		return 5
+	case Trace:
+		return 6
 	}
 	return 0
 }
 
 // FromRank is the inverse of Rank.
 func FromRank(r int) string {
-	return [...]string{"", Debug, Info, Warn, Error}[min(max(r, 0), 4)]
+	return [...]string{"", Debug, Info, Warn, Error, Fatal, Trace}[min(max(r, 0), 6)]
+}
+
+// Severity orders levels from least to most severe: unknown 0, trace 1,
+// debug 2, info 3, warn 4, error 5, fatal 6.
+func Severity(level string) int {
+	switch level {
+	case Trace:
+		return 1
+	case Debug:
+		return 2
+	case Info:
+		return 3
+	case Warn:
+		return 4
+	case Error:
+		return 5
+	case Fatal:
+		return 6
+	}
+	return 0
+}
+
+// AtLeast lists the stored ranks of every level at least as severe as min
+// (none for an unknown min).
+func AtLeast(min string) []int {
+	s := Severity(min)
+	if s == 0 {
+		return nil
+	}
+	var out []int
+	for _, l := range []string{Trace, Debug, Info, Warn, Error, Fatal} {
+		if Severity(l) >= s {
+			out = append(out, Rank(l))
+		}
+	}
+	return out
 }
 
 // Detect returns the level of one line. It looks, in order, at a JSON
@@ -56,13 +101,17 @@ func Detect(stream, msg string) string {
 
 func normalize(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "error", "err", "eror", "fatal", "panic", "critical", "crit", "alert", "emerg", "emergency", "severe", "e", "f":
+	case "fatal", "panic", "critical", "crit", "alert", "emerg", "emergency", "f":
+		return Fatal
+	case "error", "err", "eror", "severe", "e":
 		return Error
 	case "warn", "warning", "w":
 		return Warn
 	case "info", "information", "informational", "notice", "log", "i", "n":
 		return Info
-	case "debug", "trace", "verbose", "dbug", "d", "t", "v":
+	case "trace", "t":
+		return Trace
+	case "debug", "verbose", "dbug", "d", "v":
 		return Debug
 	}
 	return ""
@@ -71,14 +120,18 @@ func normalize(s string) string {
 // pinoLevel maps numeric levels (pino, bunyan: 10 trace … 60 fatal).
 func pinoLevel(n float64) string {
 	switch {
+	case n >= 60:
+		return Fatal
 	case n >= 50:
 		return Error
 	case n >= 40:
 		return Warn
 	case n >= 30:
 		return Info
-	case n > 0:
+	case n >= 20:
 		return Debug
+	case n > 0:
+		return Trace
 	}
 	return ""
 }

@@ -30,6 +30,8 @@ export interface LogPrefs {
   dateFormat: "auto" | "iso" | "dmy" | "mdy";
   /** Ctrl+F (⌘F) searches the logs instead of the page. */
   ctrlF: boolean;
+  /** Containers pinned to the top of the list. */
+  pinned: number[];
 }
 
 export const defaultLogPrefs: LogPrefs = {
@@ -49,6 +51,7 @@ export const defaultLogPrefs: LogPrefs = {
   timeFormat: "24h",
   dateFormat: "auto",
   ctrlF: true,
+  pinned: [],
 };
 
 const key = "mindon.logPrefs";

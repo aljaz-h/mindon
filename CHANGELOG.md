@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.9.0 (2026-12-19): one dashboard, server controls, a fuller log viewer
+
+### Added
+- **Dashboard.** Overview and Start are one page now: the summary, your **Services** tiles (edit them in place, suggestions included), servers, monitors and recent events. `/start` links land there.
+- **Server ⋯ menu:** Alerts, Edit (name and tags), **Pause**/Resume, Copy name, Copy host and Delete. A paused server's agent stays connected, but nothing it sends is stored, it isn't shown as live, and alert rules skip it (what fired for it resolves).
+- **Chart layout** per browser (the sliders button): all charts or one per **tab**, two columns or **full width**. The time range is a dropdown.
+- **Log pane ⋮ menu** with shortcuts: Search (Ctrl F), Pin (P), Clear (Ctrl Shift L), Download (D), Copy logs (C), Copy a link, and **Inspect** (I): the container's `docker inspect`, admins only, with environment values that look like secrets masked by the agent before they leave the host.
+- **Pinned containers** at the top of the Logs list.
+- **Time range and filters** next to Following:
+  - **Time range:** Live, the last 15 minutes, hour, 6 hours or 24 hours, or a custom range (from stored logs when kept).
+  - **Streams:** stdout, stderr or both.
+  - **Levels:** several at once.
+  - The level buttons work the same way: click one to see only it, click more to add them.
+- **Fatal and Trace levels** (FATAL, panic, critical; TRACE; pino 60 and 10) besides Error, Warn, Info, Debug and Unknown. Stored logs written earlier read the same.
+- **Container history:** when a container has been replaced (compose up, an update), a count next to its name lists every container that had the name, with its id, image, state and age. Picking an earlier one shows its stored logs.
+- The log header shows CPU against the server's cores and memory against the container's limit or the server's RAM.
+
+### Changed
+- The sidebar ends in one row: who's signed in (with Sign out) and a settings cog.
+- The pause button in a log pane reads **Following** / **Paused**; "Live" is the time range.
+
 ## 0.8.0 (2026-12-18): detailed charts, a richer log viewer, one settings page
 
 ### Added

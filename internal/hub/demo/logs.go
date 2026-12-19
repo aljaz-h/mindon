@@ -2,6 +2,7 @@ package demo
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -64,6 +65,17 @@ func (l *link) Send(ctx context.Context, env protocol.Envelope) error {
 		var req protocol.ActionRun
 		if err := env.Decode(&req); err != nil {
 			return err
+		}
+		if req.Action == protocol.ActionInspect {
+			c, _ := l.container(req.DockerID)
+			b, _ := json.MarshalIndent(map[string]any{
+				"Id": req.DockerID, "Name": "/" + c.name,
+				"Config":     map[string]any{"Image": c.image, "Env": []string{"TZ=Europe/Ljubljana", "DB_PASSWORD=••••••"}, "Labels": c.labels},
+				"State":      map[string]any{"Status": c.state, "Running": c.state == "running"},
+				"HostConfig": map[string]any{"RestartPolicy": map[string]any{"Name": "unless-stopped"}},
+			}, "", "  ")
+			reply(protocol.TypeActionResult, protocol.ActionResult{ID: req.ID, OK: true, Message: string(b)})
+			return nil
 		}
 		go func() {
 			time.Sleep(600 * time.Millisecond)

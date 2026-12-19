@@ -21,7 +21,7 @@ let seq = 0;
  * resumes after the socket reconnects or the container starts again,
  * continuing from the last line it saw.
  */
-export function useLogStream(containerId: number | null, running: boolean, tail = 300) {
+export function useLogStream(containerId: number | null, running: boolean, tail = 300, since = 0) {
   const bufRef = useRef(new LogBuffer());
   const [version, setVersion] = useState(0);
   const [status, setStatus] = useState<StreamStatus>("idle");
@@ -46,8 +46,10 @@ export function useLogStream(containerId: number | null, running: boolean, tail 
   const open = () => {
     if (!containerId) return;
     const buf = bufRef.current;
-    const msg: Record<string, unknown> = { type: "logs.subscribe", sub: subRef.current, containerId, tail };
+    // From a start time: the last 5,000 lines since then, then follow.
+    const msg: Record<string, unknown> = { type: "logs.subscribe", sub: subRef.current, containerId, tail: since ? 5000 : tail };
     if (buf.lastTs > 0) msg.since = buf.lastTs + 1;
+    else if (since) msg.since = since;
     resumeFrom.current = buf.lastTs > 0 ? buf.lastTs + 1 : 0;
     set("connecting");
     live.send(msg);
@@ -94,7 +96,7 @@ export function useLogStream(containerId: number | null, running: boolean, tail 
       live.send({ type: "logs.unsubscribe", sub });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [containerId, tail]);
+  }, [containerId, tail, since]);
 
   // A container that starts again resumes its ended stream.
   useEffect(() => {

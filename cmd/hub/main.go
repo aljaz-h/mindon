@@ -107,6 +107,9 @@ func run() error {
 
 	broker := live.NewBroker()
 	in := ingest.New(st, broker, log)
+	if err := in.LoadPaused(ctx); err != nil {
+		return fmt.Errorf("load paused servers: %w", err)
+	}
 	rl := relay.New()
 	gw := gateway.New(st, in, rl, log)
 	ls, err := logstore.Open(cfg.LogsDir(), int64(logs.DefaultSettings.DailyCapMB)<<20)
