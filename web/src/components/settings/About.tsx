@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { t } from "../../i18n";
 import { api } from "../../lib/api";
-import { dateTime, timeAgo } from "../../lib/format";
+import { dateTime, timeAgo, version } from "../../lib/format";
 import { useNow } from "../../lib/hooks";
 import { useOverview, useUpdates } from "../../lib/queries";
 import type { SystemView } from "../../lib/types";
@@ -26,7 +26,7 @@ export function AboutCard() {
             <dt className="text-muted">{t("about.latest")}</dt>
             <dd>
               <span className="font-mono">{info.latest.version}</span>{" "}
-              <a className="text-link hover:underline" href={info.latest.url} target="_blank" rel="noreferrer">
+              <a className="text-link underline" href={info.latest.url} target="_blank" rel="noreferrer">
                 {t("about.releaseNotes")}
               </a>
             </dd>
@@ -56,7 +56,7 @@ function AgentRow({ s, latest, admin, now }: { s: SystemView; latest?: string; a
       <Link to="/servers/$id" params={{ id: s.id }} className="font-medium hover:underline">
         {s.name}
       </Link>
-      <span className="text-sm text-muted">{s.isLocal ? "built-in agent" : s.agentVersion ? `agent v${s.agentVersion}` : "not enrolled yet"}</span>
+      <span className="text-sm text-muted">{s.isLocal ? "built-in agent" : s.agentVersion ? `agent ${version(s.agentVersion)}` : "not enrolled yet"}</span>
       {behind && <Pill tone="warn">{latest}</Pill>}
       <span className="ml-auto text-sm text-muted">{s.status === "online" ? "connected" : s.lastSeenAt ? `seen ${timeAgo(s.lastSeenAt, now)}` : s.status}</span>
       {admin && behind && s.status === "online" && (

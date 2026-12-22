@@ -208,7 +208,7 @@ func (s *Service) Live(ctx context.Context, containerID int64, tail int, since i
 	if !t.System.IsLocal && !t.System.HasFeature(protocol.FeatureLogs) && t.System.AgentVersion != "" {
 		return nil, fmt.Errorf("the agent on %s is too old to stream logs: update it", t.System.Name)
 	}
-	req := protocol.LogsSubscribe{DockerID: t.Container.DockerID, Tail: tail, Since: since, Follow: true}
+	req := protocol.LogsSubscribe{DockerID: t.Container.DockerID, Tail: tail, Since: since, Follow: true, Colors: true}
 	return s.relay.Subscribe(ctx, t.System.ID, req, func(c protocol.LogsChunk) {
 		Label(c.Lines)
 		fn(c)

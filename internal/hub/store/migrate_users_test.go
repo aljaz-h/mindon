@@ -78,3 +78,33 @@ func TestUsernameMigrationKeepsAccounts(t *testing.T) {
 		t.Fatalf("cascade broken after rebuild: %d rows left", n)
 	}
 }
+
+func TestContainerCPUHistoryMigration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "mindon.db")
+	s, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO systems (id, name, cores, created_at) VALUES ('big', 'big', 8, 1), ('old', 'old', 0, 1)`,
+		`INSERT INTO containers (id, system_id, docker_id, name, last_seen_at, created_at) VALUES (1, 'big', 'a', 'mq', 1, 1), (2, 'old', 'b', 'x', 1, 1)`,
+		`INSERT INTO metrics_container_raw VALUES (1, 1, 29.6, 1, 1, 0, 0, 0, 0), (2, 1, 50, 1, 1, 0, 0, 0, 0)`,
+		`INSERT INTO metrics_container_1h (container_id, ts, cpu, cpu_max) VALUES (1, 1, 80, 160)`,
+		`DELETE FROM schema_migrations WHERE version LIKE '%0011%' OR version = '11'`,
+	} {
+		if _, err := s.W.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	s.Close()
+	if s, err = Open(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var a, b, h, hm float64
+	_ = s.R.QueryRow(`SELECT (SELECT cpu FROM metrics_container_raw WHERE container_id = 1), (SELECT cpu FROM metrics_container_raw WHERE container_id = 2), cpu, cpu_max FROM metrics_container_1h`).Scan(&a, &b, &h, &hm)
+	if a != 3.7 || b != 50 || h != 10 || hm != 20 {
+		t.Fatalf("raw %v, unknown cores %v, hourly %v max %v", a, b, h, hm)
+	}
+}

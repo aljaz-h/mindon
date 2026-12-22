@@ -27,6 +27,7 @@ func main() {
 	insecureDefault, _ := strconv.ParseBool(os.Getenv("INSECURE"))
 	noActionsDefault, _ := strconv.ParseBool(os.Getenv("DISABLE_ACTIONS"))
 	noUpdateDefault, _ := strconv.ParseBool(os.Getenv("DISABLE_UPDATE"))
+	diskHealthDefault, _ := strconv.ParseBool(os.Getenv("DISK_HEALTH"))
 	hub := flag.String("hub", env("HUB_URL", ""), "hub URL, e.g. https://mindon.example.com (env HUB_URL)")
 	token := flag.String("token", env("TOKEN", ""), "one-time enrollment token (env TOKEN)")
 	keyFile := flag.String("key-file", env("KEY_FILE", "/var/lib/mindon-agent/key"), "where the agent key is stored (env KEY_FILE)")
@@ -34,6 +35,7 @@ func main() {
 	insecure := flag.Bool("insecure", insecureDefault, "allow a hub without HTTPS (env INSECURE)")
 	noActions := flag.Bool("disable-actions", noActionsDefault, "refuse container actions and shells, even when the hub allows them (env DISABLE_ACTIONS)")
 	noUpdate := flag.Bool("disable-update", noUpdateDefault, "refuse self-updates from the hub (env DISABLE_UPDATE)")
+	diskHealth := flag.Bool("disk-health", diskHealthDefault, "read the disks' health data (SMART); needs access to the disks (env DISK_HEALTH)")
 	logLevel := flag.String("log-level", env("LOG_LEVEL", "info"), "debug, info, warn or error")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
@@ -55,6 +57,9 @@ func main() {
 	defer stop()
 
 	col := agent.NewCollector(*socket, log)
+	if *diskHealth {
+		col.EnableDiskHealth()
+	}
 	if !col.HasDocker() {
 		log.Info("no Docker socket found: reporting host metrics only", "socket", *socket)
 	}

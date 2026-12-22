@@ -170,7 +170,7 @@ function AddServerDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                   readOnly={step > 1}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="media-box"
-                  className="h-12 rounded-lg border border-border bg-input px-4 text-[16px] outline-none placeholder:text-[#71717a] focus:border-accent read-only:text-muted"
+                  className="h-12 rounded-lg border border-border bg-input px-4 text-[16px] outline-none placeholder:text-[#8b8b94] focus:border-accent read-only:text-muted"
                 />
               </label>
               <label className="flex flex-col gap-2">
@@ -182,7 +182,7 @@ function AddServerDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                   readOnly={step > 1}
                   onChange={(e) => setTags(e.target.value)}
                   placeholder="home, media"
-                  className="h-12 rounded-lg border border-border bg-input px-4 text-[16px] outline-none placeholder:text-[#71717a] focus:border-accent read-only:text-muted"
+                  className="h-12 rounded-lg border border-border bg-input px-4 text-[16px] outline-none placeholder:text-[#8b8b94] focus:border-accent read-only:text-muted"
                 />
               </label>
               {step === 1 && (

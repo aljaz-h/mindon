@@ -2,6 +2,7 @@ import { clsx } from "clsx";
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { ChevronRight, Pin, Search, SlidersHorizontal } from "lucide-react";
 import { forwardRef, useMemo, useState } from "react";
+import { cpuPct } from "../../lib/format";
 import { fuzzyScore } from "../../lib/fuzzy";
 import { type LogPrefs, setLogPrefs, useLogPrefs } from "../../lib/logPrefs";
 import { ContainerIcon } from "../ContainerIcon";
@@ -103,7 +104,7 @@ export const ContainerList = forwardRef<HTMLInputElement, ListProps>(
                 }
               }}
               placeholder="Fuzzy find…"
-              className="h-11 w-full rounded-lg border border-border bg-card pl-10 pr-3 text-[15px] outline-none placeholder:text-[#71717a] focus:border-accent"
+              className="h-11 w-full rounded-lg border border-border bg-card pl-10 pr-3 text-[15px] outline-none placeholder:text-[#8b8b94] focus:border-accent"
             />
           </div>
         </div>
@@ -212,7 +213,7 @@ function Rows({
               <span className="min-w-0 flex-1 truncate font-mono text-[15px]" title={c.name}>
                 {c.name}
               </span>
-              <span className="tabular shrink-0 text-[13px] text-muted">{c.state === "running" ? `${Math.round(c.cpu)}%` : c.state === "exited" ? "stopped" : c.state}</span>
+              <span className="tabular shrink-0 text-[13px] text-muted">{c.state === "running" ? cpuPct(c.cpu) : c.state === "exited" ? "stopped" : c.state}</span>
             </button>
           </ContainerHoverCard>
         </li>

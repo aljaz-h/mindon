@@ -139,7 +139,7 @@ Choices made where the spec left room, following its rule: pick the simpler opti
 
 **TOTP is RFC 6238 with the usual settings** (SHA-1, 6 digits, 30 s, ±1 step for clock drift), because that is what every authenticator app supports. A used step is remembered per user so a code can't be replayed. Login with 2FA is two calls: the password returns a short-lived ticket (5 minutes, 5 tries), the code redeems it. Recovery codes are 10 single-use codes, stored as SHA-256 hashes; turning 2FA off or making new codes needs the password (or, for SSO users, a current code).
 
-**Single sign-on is OIDC authorization code with PKCE, and nothing more.** No library: discovery, a state cookie with nonce and PKCE verifier, the code exchange. The ID token comes straight from the token endpoint over TLS, so its signature isn't checked (allowed by OIDC Core 3.1.3.7); issuer, audience, expiry and nonce are. Users are matched by `iss|sub`, or on first sign-in by a *verified* email; new people get an account only if `MINDON_OIDC_SIGNUP_ROLE` is set. SSO sign-ins skip Mindon's own 2FA: the provider is responsible for that. Hiding the password form is cosmetic (`/?password=1`), so a broken provider never locks the admin out.
+**Single sign-on is OIDC authorization code with PKCE, and nothing more.** Discovery, a state cookie with nonce and PKCE verifier, and the code exchange are ours; go-oidc verifies the ID token (signature against the provider's JWKS, issuer, audience, expiry) and the nonce is compared after it. Until 0.10 the signature wasn't checked, which OIDC Core 3.1.3.7 allows for a token that comes straight from the token endpoint over TLS; checking it costs one library and removes the argument. HS256 is accepted only with the client secret, because Authentik signs that way when no signing key is chosen; the token's algorithm decides between the two kinds of key, so a public key can't pass as a shared secret. go-oidc's own discovery isn't used: it insists the issuer matches to the last slash, and people leave that slash out. Users are matched by `iss|sub`, or on first sign-in by a *verified* email; new people get an account only if `MINDON_OIDC_SIGNUP_ROLE` is set. SSO sign-ins skip Mindon's own 2FA: the provider is responsible for that. Hiding the password form is cosmetic (`/?password=1`), so a broken provider never locks the admin out.
 
 **API keys are bearer tokens with a role.** `mdk_` + 32 random bytes, stored as SHA-256, shown once. A key's role is the lower of its own and its owner's (demoting a user lowers their keys), it may expire, and it can't touch accounts, users, keys, restores or restarts, so a leaked key can't make itself permanent. Keys skip CSRF (no cookie, nothing to forge).
 
@@ -175,7 +175,7 @@ Choices made where the spec left room, following its rule: pick the simpler opti
 
 ## Go toolchain in CI and releases
 
-Workflows install the latest Go 1.26 patch (`go-version: "1.26"`, `check-latest: true`) instead of the `go 1.26.0` line in `go.mod`. The `go` line is the minimum language version; building release binaries with it left 14 standard-library vulnerabilities in the 0.5.0 agent binaries that govulncheck flagged. Docker images already used `golang:1.26-alpine`, the latest patch.
+Workflows install the latest Go 1.27 patch (`go-version: "1.27"`, `check-latest: true`) instead of the `go 1.27.0` line in `go.mod`. The `go` line is the minimum language version; building release binaries with it left 14 standard-library vulnerabilities in the 0.5.0 agent binaries that govulncheck flagged. Docker images already used the `golang:…-alpine` tag, the latest patch.
 
 ## Releases come from the version file, not from tags
 
@@ -252,3 +252,33 @@ Stored lines keep their level as a number, and 1–4 already meant debug–error
 ## Container history
 
 The containers table keeps one row per name, so a replaced container keeps its log pane and history. Each Docker id seen under a name is recorded once (one insert-if-new per sample); when a new id appears the older ones are marked removed with the time they were last seen. Docker deletes a removed container's logs, so an earlier container's logs come from the log store, read for its lifetime.
+
+## Container CPU is stored as a share of the server
+
+Agents send container CPU as Docker counts it (100 = one core) and always have, so the hub converts: ingest divides by the core count from the server's hello. Doing it in the hub means older agents are right too. Migration 0011 converts history with each server's current core count; servers whose core count is unknown are left alone. Alert thresholds on container CPU are not rewritten, because one rule can cover servers with different core counts; the changelog says to check them.
+
+## Web push
+
+The push channel has no settings: it sends to every device someone turned on, so a person adds a phone without an admin editing a channel. The first device an admin turns on also creates the channel. Turning a device on sends it a message at once and keeps it only if that worked. A send fails only when no device got it, because a retry would repeat it on the ones that did. Devices the push service reports gone are deleted.
+
+Endpoints come from any signed-in person, so they are treated as hostile: https only, public addresses only (checked on the resolved address, at connect), no redirects, and the answer is never shown. The VAPID contact is the project's URL, never the admin's address. The keys are sealed with the hub's secret; if that changes, new ones are made and devices have to be turned on again, because a subscription is tied to its key.
+
+## More services through shoutrrr
+
+The seven built-in channels stay as they are: they have forms and richer messages. Everything else is one "More services" channel holding a shoutrrr URL, stored sealed like other secrets. It is the maintained fork (nicholas-fedor), since containrrr's stopped in 2023; it needs Go 1.27 and adds about 6.5 MB to the hub binary. The title goes in the text, because services without a title field would drop it. Its errors can quote the URL, so the URL and its parts are masked before they are logged or shown.
+
+## Disk health is opt-in
+
+Reading SMART data takes the disk devices and `SYS_RAWIO` / `SYS_ADMIN`, far more than anything else the agent does, so it is off unless asked for and the default compose file doesn't change. smart.go reads it without smartctl, which keeps the image static. It is read every 30 minutes in the background; a disk in standby is asked only for its power state, so it isn't spun up. "Failing" is reserved for the drive's own verdict (an attribute past the maker's limit, an NVMe critical warning); bad sectors and 90% of rated life are "wearing out". A disk that can't be read is shown as such and never counts as healthy.
+
+## GPUs through nvidia-smi
+
+go-nvml needs cgo, and the agent is one static binary, so the agent runs `nvidia-smi` instead, every 15 seconds in the background and only when it exists. It is a glibc program the NVIDIA runtime puts into the container, which neither `scratch` nor Alpine can run, so there are `-nvidia` tags of both images on a distroless glibc base. The normal images stay as small as they were.
+
+## Log colours
+
+Lines are stored, searched, matched and downloaded as plain text; colours travel next to the text, only on live tails and only for lines that have them. The agent passes on colour and style codes and drops every other escape sequence. fancy-ansi turns them into React elements, never HTML, with a palette readable on our background. Search hits replace the colours, so a match is always visible.
+
+## Accessibility checks
+
+axe-core runs against every main page in the end-to-end tests (WCAG 2.1 A and AA). It finds contrast, labels and roles; it can't judge whether the order or the words make sense.

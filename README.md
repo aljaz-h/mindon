@@ -92,17 +92,19 @@ This builds everything and starts the hub with five fake servers, 43 containers,
 |---|---|
 | **Overview** | Servers, containers, a live systems table with CPU / memory / disk meters, network, temperature and uptime, and a feed of recent events (agent connects, container starts, crashes, OOM kills, health changes). |
 | **Server detail** | Host facts, charts with axes and tooltips for CPU, memory (used and cache), disk I/O (read and write), network (in and out), temperature and disk usage over 1h, 12h, 24h, 7d and 30d, Docker CPU, memory and network per container stacked with a filter, a usage chart per filesystem, more behind ⋯ (CPU time per state and per core; disk utilization, I/O time, queue depth and wait; traffic and totals per interface), and a sortable containers table that spots crash loops and containers near their memory limit. |
+| **Disk health** (optional) | What SATA and NVMe drives say about themselves (SMART): healthy, wearing out or failing and why, temperature, life used and hours. A built-in alert when a drive needs replacing. Sleeping disks are left asleep. |
+| **GPUs** | NVIDIA cards: usage, memory, temperature and power, live and over time. |
 | **Containers** | Every container on every server, grouped by host, with fuzzy search. |
 | **Dashboard** | One page with the summary, your service tiles (with live status), servers, monitors and recent events. |
-| **Logs** | Live tail of any container (last 300 lines, then follow) at 1,000+ lines/s without stutter; plain or regex search; levels detected from JSON, logfmt, `ERROR`/`WARN`/`[error]` prefixes and stderr; stack traces grouped into one entry; pretty JSON on expand; pause/resume; split view with up to 4 containers; download as `.log`; local timestamps. Containers grouped by stack with app icons and health badges, a hover card with the last hour, live CPU/memory/network/disk above the lines, a summary per server (Docker's disk use and what's reclaimable), time ranges (live, last 15 minutes to 24 hours, or a custom range), stdout/stderr and multi-level filters (fatal and trace included), a ⋮ menu with single-key shortcuts (pin, clear, download, copy, inspect with secrets masked), earlier containers with the same name, Ctrl+F to search, and view options per browser in Settings → Log viewer (font size, wrap, timestamps and formats, level dots, stdout/stderr labels, compact, fold repeated lines, readable JSON). |
-| **Stored logs** | Optional, per server or per container: kept as one SQLite file per day with full-text search, so a search over a week of 5 million lines answers in well under a second. "Jump to time" shows what was logged around any moment. Retention and a daily size cap are set in Settings. |
+| **Logs** | Live tail of any container (last 300 lines, then follow) at 1,000+ lines/s without stutter; plain or regex search; levels detected from JSON, logfmt, `ERROR`/`WARN`/`[error]` prefixes and stderr; stack traces grouped into one entry; pretty JSON on expand; pause/resume; split view with up to 4 containers; download as `.log`; local timestamps. Containers grouped by stack with app icons and health badges, a hover card with the last hour, live CPU/memory/network/disk above the lines, a summary per server (Docker's disk use and what's reclaimable), time ranges (live, last 15 minutes to 24 hours, or a custom range), stdout/stderr and multi-level filters (fatal and trace included), a ⋮ menu with single-key shortcuts (pin, clear, download, copy, inspect with secrets masked), earlier containers with the same name, Ctrl+F to search, and view options per browser in Settings → Log viewer (font size, wrap, timestamps and formats, level dots, stdout/stderr labels, compact, fold repeated lines, readable JSON, the app's own colours). |
+| **Stored logs** | Optional, per server or per container: kept as one SQLite file per day with full-text search, so a search over a week of 5 million lines answers in well under a second. "Jump to a time" shows what was logged around any moment. Retention and a daily size cap are set in Settings. |
 | **Log alerts** | A regex and a count in a window (e.g. `OOM|killed` 3× in 5 minutes on `api`) fires an event on the overview and a message on your default notification channels. |
 | **Container actions** | Start, stop, restart, pull & recreate, remove (with confirmation) and a shell in the browser (xterm.js). Off by default, turned on per server, admins only, every action in the audit log. |
 | **Monitors** | HTTP(S) (status codes, keyword, JSON path, headers, body, basic/bearer auth), TCP port, ping, DNS, SSL certificate expiry, domain expiry (RDAP), push/heartbeat URLs for cron jobs, and Docker container running/healthy. Per-monitor interval, retries before "down", a faster retry interval while confirming, jittered scheduling, response-time history (1h to 90d), groups, tags and maintenance windows (one-off, daily or weekly). |
 | **Suggestions** | Mindon reads your containers' published ports, Traefik `Host()` rules, Caddy labels and health checks and offers ready-made monitors, already linked to the container. |
-| **Notifications** | Discord, Slack, Telegram, ntfy, Gotify, email (SMTP) and webhooks with your own body template. A test button per channel. One message when an incident opens, one if it gets worse, one when it's over; never one per check or per related alert. Channel settings are encrypted at rest. |
+| **Notifications** | Discord, Slack, Telegram, ntfy, Gotify, email (SMTP), webhooks with your own body template, **push to your phone or browser** (no extra app, encrypted from the hub to the device), and through one URL: Pushover, Matrix, Teams, Signal, Mattermost, Home Assistant, PagerDuty and [more](https://shoutrrr.nickfedor.com/latest/services/overview/). A test button per channel. One message when an incident opens, one if it gets worse, one when it's over; never one per check or per related alert. Channel settings are encrypted at rest. |
 | **Incidents** | When something breaks, related alerts become one incident with a timeline from 15 minutes before: the memory climb, the OOM kill, the error in the logs, the failed check, and a likely cause with its evidence ("Container api hit its memory limit"). Acknowledge, silence, add notes, or post to a status page. A red banner on the overview while it lasts. |
-| **Alert rules** | Thresholds with a "for" time on all or specific servers, containers and monitors: CPU, memory, disk, temperature, offline, container memory against its limit, crashes, restart loops, failing health checks, response time, certificate days. Flapping alerts mute themselves; silences and quiet hours (warnings only) keep the night quiet. |
+| **Alert rules** | Thresholds with a "for" time on all or specific servers, containers and monitors: CPU, memory, disk, temperature, GPU temperature and memory, disks that are failing or wearing out, offline, container memory against its limit, crashes, restart loops, failing health checks, response time, certificate days. Flapping alerts mute themselves; silences and quiet hours (warnings only) keep the night quiet. |
 | **Status pages** | Public pages at `/status/<name>` or on your own domain: groups, 90-day uptime bars, incident posts, light, dark or automatic theme. Visitors never see URLs, hosts or error messages. |
 | **Agents** | One-command enrollment with single-use tokens that expire in an hour, permanent per-agent keys stored hashed, revoke by removing the server, 10 minutes of buffering while the hub is unreachable, reconnect with backoff and jitter. |
 | **Live everything** | One multiplexed WebSocket per browser tab; nothing reloads. |
@@ -168,6 +170,7 @@ Everything has a default. Set these only if you need them:
 | `MINDON_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker or Podman socket |
 | `MINDON_RETENTION_RAW` / `_1M` / `_1H` | `24h` / `7d` / `365d` | How long 10-second, 1-minute and 1-hour data is kept |
 | `MINDON_SECRET` | generated into `/data/secret.key` | Key that encrypts notification channel settings (webhook URLs, tokens, SMTP passwords). Back it up with the database; without it those settings can't be read and must be re-entered. |
+| `MINDON_DISK_HEALTH` | `false` | Read the health data (SMART) of the hub's own disks, see [Disk health and GPUs](#disk-health-and-gpus) |
 | `MINDON_DISABLE_ACTIONS` | `false` | Make the built-in agent refuse container actions and shells, whatever the settings say |
 | `MINDON_TRUSTED_PROXIES` | private addresses | Who may set `X-Forwarded-For`: `none`, `cloudflare` (Cloudflare in front of your proxy), or addresses/CIDRs such as `172.18.0.0/16` |
 | `MINDON_SETUP_CODE` | random, printed on first start | Fixed setup code for scripted installs |
@@ -180,11 +183,32 @@ Everything has a default. Set these only if you need them:
 | `MINDON_OIDC_SIGNUP_ROLE` | – | `viewer`, `editor` or `admin` to create accounts for new people on first sign-in; empty means only existing users (matched by verified email) can use SSO |
 | `MINDON_OIDC_DISABLE_PASSWORD` | `false` | Hide the password form (`/?password=1` still shows it, so you can't lock yourself out) |
 
-Agent variables: `HUB_URL`, `TOKEN` (first start only), `KEY_FILE` (default `/var/lib/mindon-agent/key`), `DOCKER_SOCKET`, `INSECURE=true` to allow a hub without HTTPS, `DISABLE_ACTIONS=true` to refuse container actions and shells on that machine, `DISABLE_UPDATE=true` to refuse self-updates (agents in a container never self-update; pull a new image instead).
+Agent variables: `HUB_URL`, `TOKEN` (first start only), `KEY_FILE` (default `/var/lib/mindon-agent/key`), `DOCKER_SOCKET`, `INSECURE=true` to allow a hub without HTTPS, `DISABLE_ACTIONS=true` to refuse container actions and shells on that machine, `DISK_HEALTH=true` to read the disks' health data, `DISABLE_UPDATE=true` to refuse self-updates (agents in a container never self-update; pull a new image instead).
 
 Log storage (retention, default 7 days, and a daily size cap, default 500 MB) is set in **Settings → Log storage**; stored logs live in `/data/logs/YYYY-MM-DD.db`.
 
 Prefer a file? Copy [`deploy/.env.example`](deploy/.env.example) to `.env` next to your `docker-compose.yml`, uncomment what you need and add `env_file: .env` to the service. Nothing in it is required: the hub generates its own secret key.
+
+### Disk health and GPUs
+
+**Disk health** is off by default, because reading it takes raw access to the disks. To turn it on, pass the disks to the container (the hub's, or an agent's with `DISK_HEALTH`):
+
+```yaml
+    environment:
+      MINDON_DISK_HEALTH: "true"        # DISK_HEALTH on an agent
+    cap_add: [SYS_RAWIO, SYS_ADMIN]     # SATA needs the first, NVMe the second
+    devices:
+      - /dev/sda
+      - /dev/nvme0
+```
+
+The agent installer does it with `--disk-health`. Virtual disks (most VPSs) and many USB or RAID adapters have no health data to read.
+
+**NVIDIA GPUs** show up on their own when the agent can run `nvidia-smi`. The agent installed as a binary can. In Docker, install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), use the `-nvidia` image tag (`ghcr.io/aljaz-h/mindon:latest-nvidia` or `mindon-agent:latest-nvidia`) and add `gpus: all` to the service.
+
+### Push notifications
+
+Settings → Notifications → **Turn on**, on each phone or browser. It needs HTTPS, and on an iPhone or iPad Mindon has to be added to the Home Screen first. The hub sends through the browser maker's push service (Google, Apple, Mozilla or Microsoft), so it needs internet access for this; that service sees when a device gets a message, not what it says.
 
 ### Users, passwords and two-factor sign-in
 
@@ -312,7 +336,7 @@ Traefik needs no special settings; WebSockets work out of the box.
 
 ## Development
 
-Requirements: Go 1.26+, Node 22+.
+Requirements: Go 1.27+, Node 22+.
 
 ```bash
 make            # build web app + hub + agent into ./bin
@@ -329,7 +353,7 @@ Layout: `cmd/hub` and `cmd/agent` are the two binaries; `internal/agent` holds t
 
 1. ✅ Hub, local agent, remote agents, live metrics
 2. ✅ Logs: live tail, search, optional storage with retention, log alerts, container actions and shell
-3. ✅ Uptime checks, notifications (Discord, Telegram, ntfy, Gotify, Slack, email, webhooks), public status pages
+3. ✅ Uptime checks, notifications (Discord, Telegram, ntfy, Gotify, Slack, email, webhooks, web push and more), public status pages
 4. ✅ Alert rules and incidents: one timeline that links metrics, container events, logs and checks, with a likely cause
 5. ✅ Polish: roles, 2FA, single sign-on, API keys and OpenAPI, backups, Prometheus endpoint, badges, agent self-update, phone layouts and PWA
 6. ✅ Image updates (replacing What's Up Docker, Diun or Watchtower's checks) and a start page (replacing Homepage, Homarr or Heimdall)

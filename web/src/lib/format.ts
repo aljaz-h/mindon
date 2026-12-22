@@ -41,6 +41,16 @@ export function pct(n: number | null | undefined, digits = 0): string {
   return `${n.toFixed(digits)}%`;
 }
 
+/** A container's share of its server's CPU: one decimal while it's small. */
+export function cpuPct(n: number): string {
+  return pct(n, n > 0 && n < 10 ? 1 : 0);
+}
+
+/** A version as shown: always one leading "v". */
+export function version(v: string): string {
+  return `v${v.replace(/^v/i, "")}`;
+}
+
 export function percentOf(used: number, total: number): number {
   return total > 0 ? (used / total) * 100 : 0;
 }

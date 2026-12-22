@@ -101,17 +101,17 @@ func Detect(stream, msg string) string {
 
 func normalize(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "fatal", "panic", "critical", "crit", "alert", "emerg", "emergency", "f":
+	case "fatal", "panic", "critical", "crit", "alert", "emerg", "emergency", "ftl", "f":
 		return Fatal
 	case "error", "err", "eror", "severe", "e":
 		return Error
-	case "warn", "warning", "w":
+	case "warn", "warning", "wrn", "w":
 		return Warn
-	case "info", "information", "informational", "notice", "log", "i", "n":
+	case "info", "information", "informational", "notice", "log", "i", "inf", "n":
 		return Info
-	case "trace", "t":
+	case "trace", "trc", "vrb", "t":
 		return Trace
-	case "debug", "verbose", "dbug", "d", "v":
+	case "debug", "verbose", "dbug", "d", "dbg", "v":
 		return Debug
 	}
 	return ""
@@ -231,6 +231,7 @@ func levelWord(w string) string {
 	}
 	bare := strings.TrimRight(w, ":")
 	colon := len(bare) < len(w)
+	bare = strings.TrimSuffix(bare, "]") // [22:14:02 ERR]
 	upper := bare == strings.ToUpper(bare)
 	// glog / klog: E0102 15:04:05.000000
 	if len(bare) == 5 && strings.ContainsRune("EWID", rune(bare[0])) && isDigits(bare[1:]) {

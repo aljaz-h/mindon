@@ -3,6 +3,7 @@ import { clsx } from "clsx";
 import { canManage, useMe, useSetupStatus } from "../components/auth";
 import { AuditCard, LogAlertsCard, LogStorageCard } from "../components/LogSettings";
 import { ChannelsCard } from "../components/monitors/Channels";
+import { PushDevicesCard } from "../components/monitors/PushDevices";
 import { PageHeader } from "../components/PageHeader";
 import { AboutCard, AgentsCard } from "../components/settings/About";
 import { AccountCard, ApiKeysCard, TwoFactorCard } from "../components/settings/Account";
@@ -121,7 +122,7 @@ export function SettingsPage({ tab }: { tab: SettingsTab }) {
             );
           })}
         </nav>
-        <section id="settings-panel" aria-label={t(`settings.tab.${active}` as MessageKey)} className="grid min-w-0 max-w-4xl flex-1 gap-6">
+        <section id="settings-panel" aria-label={t(`settings.tab.${active}` as MessageKey)} className="grid min-w-0 max-w-4xl flex-1 grid-cols-[minmax(0,1fr)] gap-6">
           {active === "account" && (
             <>
               <AccountCard />
@@ -130,7 +131,12 @@ export function SettingsPage({ tab }: { tab: SettingsTab }) {
             </>
           )}
           {active === "users" && <UsersCard sso={!!setup.data?.sso} />}
-          {active === "notifications" && <ChannelsCard />}
+          {active === "notifications" && (
+            <>
+              <PushDevicesCard />
+              <ChannelsCard />
+            </>
+          )}
           {active === "logs" && (
             <>
               <LogStorageCard />

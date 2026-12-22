@@ -1,13 +1,12 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
-import { MoreHorizontal, RotateCw, SquareTerminal } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { CloudDownload, Play, RotateCw, Square, SquareTerminal, Trash2 } from "lucide-react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
 import { api } from "../lib/api";
 import { keys, useContainer } from "../lib/queries";
 import type { ActionResult, ContainerAction, ContainerDetail } from "../lib/types";
 import { canManage, useMe } from "./auth";
 import { ConfirmDialog, Modal } from "./Modal";
-import { Button } from "./ui";
 
 const Terminal = lazy(() => import("./Terminal"));
 
@@ -19,7 +18,7 @@ const labels: Record<ContainerAction, { doing: string; label: string }> = {
   pull_recreate: { doing: "Pulling and recreating…", label: "Pull & recreate" },
 };
 
-const menuItem = "cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24] data-[disabled]:cursor-default data-[disabled]:opacity-50";
+const menuItem = "flex cursor-pointer items-center gap-2.5 rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-[#1f1f24] data-[disabled]:cursor-default data-[disabled]:opacity-50";
 
 /** Why actions are unavailable for a container, or "" when they are. */
 export function actionsBlocked(d: ContainerDetail | undefined): string {
@@ -31,11 +30,12 @@ export function actionsBlocked(d: ContainerDetail | undefined): string {
 }
 
 /**
- * Restart, shell and a menu with the other actions for one container.
- * Admins only; disabled with an explanation when the server does not allow
- * actions.
+ * Everything an admin can do to one container, for the log pane's menu:
+ * `items` go inside the menu, `status` next to its button and `dialogs`
+ * anywhere outside it. Items are disabled with an explanation when the
+ * server does not allow actions; nothing is shown to non-admins.
  */
-export function ContainerActions({ containerId, compact }: { containerId: number; compact?: boolean }) {
+export function useContainerActions(containerId: number | null): { items: ReactNode; status: ReactNode; dialogs: ReactNode } {
   const me = useMe();
   const qc = useQueryClient();
   const detail = useContainer(containerId);
@@ -43,7 +43,7 @@ export function ContainerActions({ containerId, compact }: { containerId: number
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirm, setConfirm] = useState<ContainerAction | null>(null);
   const [shell, setShell] = useState(false);
-  if (!canManage(me.data)) return null;
+  if (!containerId || !canManage(me.data)) return { items: null, status: null, dialogs: null };
   const d = detail.data;
   const blocked = actionsBlocked(d);
   const running = d?.state === "running";
@@ -55,7 +55,7 @@ export function ContainerActions({ containerId, compact }: { containerId: number
       const r = await api<ActionResult>(`/api/containers/${containerId}/actions`, { method: "POST", body: { action } });
       setResult({ ok: true, text: r.message ?? "Done" });
       setConfirm(null);
-      qc.invalidateQueries({ queryKey: keys.container(containerId) });
+      qc.invalidateQueries({ queryKey: keys.container(containerId!) });
     } catch (e) {
       setResult({ ok: false, text: e instanceof Error ? e.message : "Failed" });
     } finally {
@@ -64,52 +64,44 @@ export function ContainerActions({ containerId, compact }: { containerId: number
     }
   }
 
-  const size = compact ? "sm" : "md";
-  return (
-    <div className="flex items-center gap-2">
-      {result && (
-        <span role="status" className={result.ok ? "text-sm text-ok" : "max-w-[360px] truncate text-sm text-bad"} title={result.text}>
-          {result.text}
-        </span>
+  const off = !!blocked || !!busy;
+  const items = (
+    <>
+      <Menu.Item className={menuItem} disabled={off} onSelect={() => run("restart")}>
+        <RotateCw size={15} /> Restart
+      </Menu.Item>
+      {running ? (
+        <Menu.Item className={menuItem} disabled={off} onSelect={() => run("stop")}>
+          <Square size={15} /> Stop
+        </Menu.Item>
+      ) : (
+        <Menu.Item className={menuItem} disabled={off} onSelect={() => run("start")}>
+          <Play size={15} /> Start
+        </Menu.Item>
       )}
-      {busy && !confirm && (
-        <span role="status" className="text-sm text-muted">
-          {labels[busy].doing}
-        </span>
-      )}
-      <Button size={size} disabled={!!blocked || !!busy} title={blocked || "Restart the container"} onClick={() => run("restart")}>
-        <RotateCw size={15} />
-        {!compact && "Restart"}
-      </Button>
-      <Button size={size} disabled={!!blocked || !running} title={blocked || (running ? "Open a shell in the container" : "Start the container to open a shell")} onClick={() => setShell(true)}>
-        <SquareTerminal size={15} />
-        {!compact && "Shell"}
-      </Button>
-      <Menu.Root>
-        <Menu.Trigger asChild>
-          <Button size={size} aria-label="More container actions" className={compact ? "px-2" : "px-3"}>
-            <MoreHorizontal size={16} />
-          </Button>
-        </Menu.Trigger>
-        <Menu.Portal>
-          <Menu.Content align="end" sideOffset={6} className="z-50 min-w-52 rounded-lg border border-border bg-card p-1 shadow-xl">
-            {blocked && <div className="max-w-64 px-3 py-2 text-xs text-muted">{blocked}</div>}
-            <Menu.Item className={menuItem} disabled={!!blocked || running || !!busy} onSelect={() => run("start")}>
-              Start
-            </Menu.Item>
-            <Menu.Item className={menuItem} disabled={!!blocked || !running || !!busy} onSelect={() => run("stop")}>
-              Stop
-            </Menu.Item>
-            <Menu.Item className={menuItem} disabled={!!blocked || !!busy} onSelect={() => setConfirm("pull_recreate")}>
-              Pull image & recreate…
-            </Menu.Item>
-            <Menu.Item className={`${menuItem} text-bad`} disabled={!!blocked || !!busy} onSelect={() => setConfirm("remove")}>
-              Remove container…
-            </Menu.Item>
-          </Menu.Content>
-        </Menu.Portal>
-      </Menu.Root>
-
+      <Menu.Item className={menuItem} disabled={!!blocked || !running} onSelect={() => setShell(true)}>
+        <SquareTerminal size={15} /> Open a shell
+      </Menu.Item>
+      <Menu.Item className={menuItem} disabled={off} onSelect={() => setConfirm("pull_recreate")}>
+        <CloudDownload size={15} /> Pull image &amp; recreate…
+      </Menu.Item>
+      <Menu.Item className={`${menuItem} text-bad`} disabled={off} onSelect={() => setConfirm("remove")}>
+        <Trash2 size={15} /> Remove container…
+      </Menu.Item>
+      {blocked && <p className="max-w-64 px-3 pb-2 pt-1 text-xs text-muted">{blocked}</p>}
+    </>
+  );
+  const status = result ? (
+    <span role="status" className={result.ok ? "text-sm text-ok" : "max-w-[360px] truncate text-sm text-bad"} title={result.text}>
+      {result.text}
+    </span>
+  ) : busy && !confirm ? (
+    <span role="status" className="text-sm text-muted">
+      {labels[busy].doing}
+    </span>
+  ) : null;
+  const dialogs = (
+    <>
       {confirm === "remove" && d && (
         <ConfirmDialog
           open
@@ -151,6 +143,7 @@ export function ContainerActions({ containerId, compact }: { containerId: number
           </Suspense>
         </Modal>
       )}
-    </div>
+    </>
   );
+  return { items, status, dialogs };
 }

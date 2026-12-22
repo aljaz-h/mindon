@@ -225,7 +225,7 @@ func (d *Demo) seed(ctx context.Context, ps []*profile) error {
 		if err := d.backfillDetail(ctx, p, now); err != nil {
 			return err
 		}
-		ids, err := d.st.SaveContainerMetrics(ctx, p.id, now.UnixMilli(), p.containerSample(now, nil))
+		ids, err := d.st.SaveContainerMetrics(ctx, p.id, now.UnixMilli(), p.serverShare(p.containerSample(now, nil)))
 		if err != nil {
 			return err
 		}
@@ -323,6 +323,15 @@ func (p *profile) sample(t, now time.Time) protocol.HostMetrics {
 		Disks: []protocol.DiskUsage{{Device: "/dev/sda1", Mount: "/", FSType: "ext4",
 			Total: uint64(p.diskGB * gb), Used: uint64(clamp(p.disk+wave(p.id+"d", t, 0.002), 0, 1) * p.diskGB * gb)}},
 	}
+	// The host is never less busy than its containers together.
+	inContainers := 0.0
+	for _, c := range p.containers {
+		if c.state == "running" {
+			inContainers += p.containerCPU(c, t)
+		}
+	}
+	m.CPU = clamp(math.Max(m.CPU, inContainers/float64(max(p.cores, 1))+3), 0.5, 100)
+	m.GPUs, m.DiskHealth = p.gpus(t), p.diskHealth(t)
 	m.Load5, m.Load15 = m.Load1*0.9, m.Load1*0.8
 	if p.temp > 0 {
 		v := p.temp + wave(p.id+"t", t, 5)
@@ -357,7 +366,14 @@ func (p *profile) detail(t time.Time, m protocol.HostMetrics) map[string]float64
 	d["cpu|other"] = 0
 	d["cpu|idle"] = math.Max(0, 100-busy-steal)
 	for i := 0; i < min(p.cores, 16); i++ {
-		d[fmt.Sprintf("core|%d", i)] = clamp(busy+wave(fmt.Sprintf("%s-core%d", p.id, i), t, 12), 0, 100)
+		// Work lands unevenly on cores, and not at the same moments.
+		seed := fmt.Sprintf("%s-core%d", p.id, i)
+		share := 1 + 0.55*math.Cos(float64(i)*2.4)
+		d[fmt.Sprintf("core|%d", i)] = clamp(busy*share+wave(seed, t.Add(time.Duration(i)*11*time.Minute), 10), 0, 100)
+	}
+	for _, g := range m.GPUs {
+		k := fmt.Sprintf("gpu|%d|", g.Index)
+		d[k+"util"], d[k+"mem"], d[k+"temp"], d[k+"power"] = *g.Util, float64(g.MemUsed), *g.Temp, *g.Power
 	}
 	disk := "sda"
 	io := m.DiskRead + m.DiskWrite
@@ -380,6 +396,20 @@ func (p *profile) detail(t time.Time, m protocol.HostMetrics) map[string]float64
 	return d
 }
 
+// serverShare turns CPU into a share of the server, as ingest does, for
+// the one sample written straight to the store.
+func (p *profile) serverShare(m protocol.ContainerMetrics) protocol.ContainerMetrics {
+	for i := range m.Containers {
+		m.Containers[i].CPU /= float64(max(p.cores, 1))
+	}
+	return m
+}
+
+// containerCPU is a container's CPU as Docker counts it (100 = one core).
+func (p *profile) containerCPU(c fakeContainer, t time.Time) float64 {
+	return clamp(c.cpu*(1+wave(p.id+c.name, t, 0.4)), 0, 400)
+}
+
 func (p *profile) containerSample(t time.Time, updated func(system, name string) bool) protocol.ContainerMetrics {
 	out := protocol.ContainerMetrics{}
 	for _, c := range p.containers {
@@ -399,7 +429,8 @@ func (p *profile) containerSample(t time.Time, updated func(system, name string)
 			started := time.Now().Add(-c.startedAgo)
 			st.StartedAt = started.Unix()
 			st.Status = "Up " + humanAgo(time.Since(started))
-			st.CPU = clamp(c.cpu*(1+wave(p.id+c.name, t, 0.4)), 0, 400)
+			st.CPU = p.containerCPU(c, t)
+			st.Health, st.Ports = demoHealth[c.name], demoPorts[c.name]
 			st.Mem = uint64(c.memMB * mb * (1 + wave(p.id+c.name+"m", t, 0.01)))
 			if c.limitMB > 0 {
 				st.MemLimit = uint64(c.limitMB * mb)
@@ -540,7 +571,7 @@ func (d *Demo) backfillContainers(ctx context.Context, p *profile, ids map[strin
 					if !ok || c.State != "running" {
 						continue
 					}
-					if _, err := stmt.ExecContext(ctx, id, t.UnixMilli(), c.CPU, int64(c.Mem), int64(c.MemLimit), c.NetRx, c.NetTx, c.BlkRead, c.BlkWrite); err != nil {
+					if _, err := stmt.ExecContext(ctx, id, t.UnixMilli(), c.CPU/float64(max(p.cores, 1)), int64(c.Mem), int64(c.MemLimit), c.NetRx, c.NetTx, c.BlkRead, c.BlkWrite); err != nil {
 						stmt.Close()
 						return err
 					}
@@ -648,4 +679,42 @@ var demoStacks = map[string]string{
 	"traefik": "proxy", "umami": "umami", "umami-db": "umami", "blog": "blog",
 	"ollama": "ai", "open-webui": "ai", "comfyui": "ai", "whisper": "ai",
 	"esphome": "home", "node-red": "home", "frigate": "nvr",
+}
+
+// demoHealth and demoPorts give some containers a health check and
+// published ports, as a real mix of images would.
+var demoHealth = map[string]string{
+	"immich-server": "healthy", "immich-ml": "healthy", "postgres": "healthy", "redis": "healthy",
+	"vaultwarden": "healthy", "jellyfin": "healthy", "umami": "healthy", "open-webui": "healthy", "whisper": "starting",
+}
+
+var demoPorts = map[string][]string{
+	"immich-server": {"2283:2283/tcp"}, "jellyfin": {"8096:8096/tcp"}, "qbittorrent": {"8080:8080/tcp", "6881:6881/tcp", "6881:6881/udp"},
+	"traefik": {"80:80/tcp", "443:443/tcp", "8443:8443/tcp", "9100:9100/tcp"}, "pihole": {"53:53/udp", "8053:80/tcp"}, "ollama": {"11434:11434/tcp"},
+}
+
+func (p *profile) gpus(t time.Time) []protocol.GPU {
+	if p.name != "gpu-node" {
+		return nil
+	}
+	util := clamp(34+wave(p.id+"gpu", t, 40), 0, 100)
+	temp, power := 41+util*0.32, 28+util*2.4
+	return []protocol.GPU{{Index: 0, Name: "NVIDIA GeForce RTX 4070 SUPER", Util: &util, MemUsed: uint64((7.9 + wave(p.id+"vram", t, 0.8)) * gb), MemTotal: 12 * gb, Temp: &temp, Power: &power}}
+}
+
+func (p *profile) diskHealth(t time.Time) []protocol.DiskHealth {
+	at := t.Truncate(30 * time.Minute).UnixMilli()
+	n := func(v float64) *float64 { return &v }
+	switch p.name {
+	case "nas-01":
+		return []protocol.DiskHealth{
+			{Name: "nvme0", Type: "nvme", Model: "Samsung SSD 980 500GB", Serial: "DEMO-0001", Status: protocol.DiskOK, Temp: n(44), Wear: n(12), PowerOnHours: 11204, Written: 41e12, At: at},
+			{Name: "sda", Type: "sata", Model: "WDC WD80EFZZ-68BTXN0", Serial: "DEMO-0002", Status: protocol.DiskOK, Temp: n(36), PowerOnHours: 21877, At: at},
+			{Name: "sdb", Type: "sata", Model: "ST4000VN008-2DR166", Serial: "DEMO-0003", Status: protocol.DiskWarn, Reasons: []string{"16 reallocated sectors"}, Errors: 16, Temp: n(39), PowerOnHours: 48911, At: at},
+			{Name: "sdc", Type: "sata", Model: "WDC WD80EFZZ-68BTXN0", Serial: "DEMO-0004", Status: protocol.DiskOK, Asleep: true, Temp: n(31), PowerOnHours: 21790, At: at - 7200_000},
+		}
+	case "gpu-node":
+		return []protocol.DiskHealth{{Name: "nvme0", Type: "nvme", Model: "WD_BLACK SN850X 2TB", Serial: "DEMO-0005", Status: protocol.DiskOK, Temp: n(47), Wear: n(3), PowerOnHours: 3120, Written: 28e12, At: at}}
+	}
+	return nil
 }

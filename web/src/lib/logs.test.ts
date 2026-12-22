@@ -34,6 +34,10 @@ describe("LogBuffer", () => {
 
   it("does not group lines far apart in time or across streams", () => {
     const b = new LogBuffer();
+    const col = new LogBuffer();
+    col.add([{ ...ln(0, "boom"), c: "\x1b[31mboom" }, ln(1, "  at a"), { ...ln(2, "  at b"), c: "\x1b[90m  at b" }]);
+    expect(col.entries[0].color).toBe("\x1b[31mboom");
+    expect(col.entries[0].contColor).toEqual({ 1: "\x1b[90m  at b" });
     b.add([ln(0, "a"), ln(5000, "  indented later"), ln(5001, "  other stream", "info", "err")]);
     expect(b.entries).toHaveLength(3);
   });

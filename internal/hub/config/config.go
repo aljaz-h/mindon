@@ -28,11 +28,13 @@ type Config struct {
 	// machine, whatever the per-server setting says.
 	DisableActions bool
 	LocalName      string
-	Demo           bool
-	LogLevel       string
-	Retention      store.Retention
-	Secret         []byte
-	OIDC           OIDC
+	// DiskHealth reads SMART data from the hub's own disks.
+	DiskHealth bool
+	Demo       bool
+	LogLevel   string
+	Retention  store.Retention
+	Secret     []byte
+	OIDC       OIDC
 	// UpdateCheck asks GitHub once a day whether a newer release exists.
 	UpdateCheck bool
 	// ImageUpdates asks container registries for newer images on a schedule.
@@ -75,6 +77,7 @@ func Load(args []string) (Config, error) {
 		LocalName:      env("MINDON_LOCAL_NAME", ""),
 		LogLevel:       env("MINDON_LOG_LEVEL", "info"),
 		Demo:           envBool("MINDON_DEMO", false),
+		DiskHealth:     envBool("MINDON_DISK_HEALTH", false),
 		DisableActions: envBool("MINDON_DISABLE_ACTIONS", false),
 		Retention:      store.DefaultRetention,
 		UpdateCheck:    envBool("MINDON_UPDATE_CHECK", true),

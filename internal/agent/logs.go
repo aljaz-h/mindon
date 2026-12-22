@@ -125,8 +125,12 @@ func (c *Controller) streamLogs(ctx context.Context, req protocol.LogsSubscribe,
 				stream = "err"
 			}
 			msg := StripANSI(ln.Text)
-			batch = append(batch, protocol.LogLine{TS: ln.Time.UnixMilli(), Stream: stream, Msg: msg})
-			size += len(msg) + 32
+			out := protocol.LogLine{TS: ln.Time.UnixMilli(), Stream: stream, Msg: msg}
+			if req.Colors {
+				out.Color = colorsOnly(ln.Text)
+			}
+			batch = append(batch, out)
+			size += len(msg) + len(out.Color) + 32
 			if len(batch) >= logBatchLines || size >= logBatchBytes {
 				flush()
 			}
@@ -140,7 +144,21 @@ func (c *Controller) streamLogs(ctx context.Context, req protocol.LogsSubscribe,
 
 // StripANSI removes terminal escape sequences (colours, cursor moves) so
 // lines can be searched and shown as plain text.
-func StripANSI(s string) string {
+func StripANSI(s string) string { return filterANSI(s, false) }
+
+// colorsOnly keeps a line's colour and style codes and removes every other
+// escape sequence. It returns "" for a line without colours.
+func colorsOnly(s string) string {
+	if !strings.Contains(s, "\x1b[") {
+		return ""
+	}
+	if out := filterANSI(s, true); strings.IndexByte(out, 0x1b) >= 0 {
+		return out
+	}
+	return ""
+}
+
+func filterANSI(s string, colors bool) string {
 	if strings.IndexByte(s, 0x1b) < 0 {
 		return s
 	}
@@ -159,6 +177,9 @@ func StripANSI(s string) string {
 			j := i + 2
 			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
 				j++
+			}
+			if colors && j < len(s) && s[j] == 'm' {
+				b.WriteString(s[i : j+1])
 			}
 			i = j
 		case ']': // OSC: until BEL or ESC \

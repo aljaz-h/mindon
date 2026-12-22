@@ -158,7 +158,7 @@ export function MonitorsPage() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Find a monitor…"
-                className="h-11 w-full rounded-lg border border-border bg-card pl-10 pr-3 text-[15px] outline-none placeholder:text-[#71717a] focus:border-accent"
+                className="h-11 w-full rounded-lg border border-border bg-card pl-10 pr-3 text-[15px] outline-none placeholder:text-[#8b8b94] focus:border-accent"
               />
             </div>
             <div role="group" aria-label="Status" className="flex flex-wrap gap-1.5">

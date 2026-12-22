@@ -15,6 +15,7 @@ interface Props {
   /** How to show current, when it's in other units than the chart. */
   formatCurrent?: (v: number) => string;
   range?: [number, number] | "auto";
+  cap?: number;
   rangeLabel: string;
   valueClass?: string;
   loading?: boolean;
@@ -39,6 +40,7 @@ export function ChartCard({
   current,
   formatCurrent,
   range,
+  cap,
   rangeLabel,
   valueClass,
   loading,
@@ -96,7 +98,7 @@ export function ChartCard({
             {empty ?? "No data for this range yet"}
           </div>
         ) : (
-          <TimeChart ts={ts} series={series} stacked={stacked} total={total} range={range} format={format} label={title} longRange={longRange} height={height} />
+          <TimeChart ts={ts} series={series} stacked={stacked} total={total} range={range} cap={cap} format={format} label={title} longRange={longRange} height={height} />
         )}
       </div>
     </Card>

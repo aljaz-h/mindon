@@ -2,7 +2,7 @@ import * as HoverCard from "@radix-ui/react-hover-card";
 import { Link } from "@tanstack/react-router";
 import { Columns2, Copy, Server } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { bytes, pct, shortDuration, timeAgo } from "../../lib/format";
+import { bytes, cpuPct, shortDuration, timeAgo } from "../../lib/format";
 import { useContainerSeries } from "../../lib/queries";
 import type { ContainerRow } from "../../lib/types";
 import { ContainerIcon } from "../ContainerIcon";
@@ -43,7 +43,7 @@ function CardBody({ c, onSplit, now }: { c: ContainerRow; onSplit?: () => void; 
           </p>
         </div>
       </div>
-      <Meter label="CPU" value={running ? pct(c.cpu, c.cpu < 10 ? 1 : 0) : "—"} values={q.data?.cpu ?? []} color="#60a5fa" />
+      <Meter label="CPU" value={running ? cpuPct(c.cpu) : "—"} values={q.data?.cpu ?? []} color="#60a5fa" />
       <Meter label="Memory" value={running ? bytes(c.mem) : "—"} values={q.data?.mem ?? []} color="#a78bfa" />
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t border-divider pt-3">
         {rows.map(([k, v]) => (

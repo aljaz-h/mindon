@@ -26,7 +26,7 @@ export const en = {
   "stacks.someStopped": "Some containers are not running",
   "stacks.collapseAll": "Collapse all",
   "stacks.expandAll": "Expand all",
-  "nav.accountMenu": "Account menu for {name}",
+  "nav.accountMenu": "Account menu for {name} {role}",
   "nav.signedInAs": "Signed in as",
   "nav.yourAccount": "Your account",
   "nav.signOut": "Sign out",

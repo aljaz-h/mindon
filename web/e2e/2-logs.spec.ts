@@ -63,7 +63,10 @@ test("tail, search, filter by level, pause and resume", async ({ page }) => {
 test("actions are off until an admin enables them, then audited", async ({ page }) => {
   await signIn(page);
   const pane = await openLogs(page, "mindon-e2e-logger");
-  await expect(pane.getByRole("button", { name: "Restart", exact: true })).toBeDisabled();
+  await pane.getByRole("button", { name: "More log actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Restart" })).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("menu")).toContainText("Container actions are off");
+  await page.keyboard.press("Escape");
 
   // Enable on the server's settings card.
   await page.getByRole("link", { name: "Servers", exact: true }).click();
@@ -74,9 +77,8 @@ test("actions are off until an admin enables them, then audited", async ({ page 
   await expect(toggle).toBeChecked();
 
   const again = await openLogs(page, "mindon-e2e-logger");
-  const restart = again.getByRole("button", { name: "Restart", exact: true });
-  await expect(restart).toBeEnabled();
-  await restart.click();
+  await again.getByRole("button", { name: "More log actions" }).click();
+  await page.getByRole("menuitem", { name: "Restart" }).click();
   await expect(again.getByRole("status").filter({ hasText: "Restarted" }).first()).toBeVisible({ timeout: 30_000 });
 
   await page.getByRole("link", { name: "Settings", exact: true }).click();

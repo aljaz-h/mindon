@@ -1,6 +1,7 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { clsx } from "clsx";
+import { AnsiHtml } from "fancy-ansi/react";
 import {
   ArrowDown,
   CalendarRange,
@@ -23,16 +24,16 @@ import {
   X,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, memo, type ReactNode, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
-import { bytes, rate, shortDuration, timeAgo } from "../../lib/format";
+import { bytes, cpuPct, rate, shortDuration, timeAgo } from "../../lib/format";
 import { isCrashLooping } from "../../lib/live";
 import { ALL_LEVELS, compileFilter, type Entry, type Filter, filtering, highlightParts, LogBuffer, type LogLevel, noFilter, prettyJSON, toLogFile } from "../../lib/logs";
 import { foldRepeats, formatLogTime, type LogPrefs, readableJSON, setLogPrefs, useLogPrefs } from "../../lib/logPrefs";
 import { useContainer, useContainerSeries, useOverview } from "../../lib/queries";
 import type { ContainerInstance, ContainerRow, LogSearchResult } from "../../lib/types";
 import { useLogStream } from "../../lib/useLogStream";
-import { ContainerActions } from "../ContainerActions";
+import { useContainerActions } from "../ContainerActions";
 import { MiniBars } from "../MiniBars";
 import { canManage, useMe } from "../auth";
 import { Modal } from "../Modal";
@@ -210,7 +211,10 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
       setClearedAfter(buf.entries.at(-1)?.id ?? 0);
       say("Cleared: new lines keep coming");
     },
-    download,
+    download: () => {
+      download();
+      say(`Downloading ${view.length.toLocaleString()} lines`);
+    },
     copyLogs: () => {
       navigator.clipboard?.writeText(toLogFile(view)).then(() => say(`Copied ${view.length.toLocaleString()} lines`), () => say("Could not copy"));
     },
@@ -219,6 +223,7 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
     },
     inspect: () => admin && setInspecting(true),
   };
+  const containerMenu = useContainerActions(containerId);
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
 
@@ -235,7 +240,7 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
         a.clear();
         return;
       }
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!prefs.singleKeys || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
       const run = { p: a.pin, d: a.download, c: a.copyLogs, i: a.inspect }[k as "p" | "d" | "c" | "i"];
       if (run) {
@@ -245,7 +250,7 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, containerId]);
+  }, [active, containerId, prefs.singleKeys]);
 
   useEffect(() => setPaused(null), [mode]);
 
@@ -264,13 +269,12 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
   const d = detail.data;
   const c = container;
   const looping = c ? isCrashLooping(c, now) : false;
-  const storeDays = d?.storesLogs ? "stored" : "";
 
   return (
     <section
       onMouseDown={onFocus}
       aria-label={`Logs of ${c?.name ?? "container"}`}
-      className={clsx("flex min-h-0 min-w-0 flex-1 flex-col", split && "border-l border-border first:border-l-0", active && split && "ring-1 ring-inset ring-accent/40")}
+      className={clsx("relative flex min-h-0 min-w-0 flex-1 flex-col", split && "border-l border-border first:border-l-0", active && split && "ring-1 ring-inset ring-accent/40")}
     >
       {/* Header */}
       <header className={clsx("flex flex-wrap items-start justify-between gap-4 border-b border-border", split ? "px-4 py-3" : "px-7 py-5")}>
@@ -305,13 +309,15 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
           )}
           <RangeMenu mode={mode} setMode={setMode} keeps={keeps} filter={filter} setFilter={setFilter} counts={buf.counts} split={split} />
           {canSplit && (
-            <Button size={split ? "sm" : "md"} onClick={onSplit} title="Show another container next to this one">
-              <Columns2 size={15} /> {!split && "Split view"}
+            <Button size={split ? "sm" : "md"} className="px-3" onClick={onSplit} aria-label="Split view" title="Split view: show another container next to this one">
+              <Columns2 size={15} />
             </Button>
           )}
           <ViewMenu prefs={prefs} split={split} />
-          <ContainerActions containerId={containerId} compact={split} />
+          {containerMenu.status}
           <MoreMenu
+            keys={prefs.singleKeys}
+            containerItems={containerMenu.items}
             split={split}
             pinned={prefs.pinned.includes(containerId)}
             admin={admin}
@@ -344,7 +350,7 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
             placeholder={mode.kind === "stored" ? "Search stored logs, e.g. timeout" : "Search logs, e.g. timeout"}
             aria-invalid={!!compiled.error}
             className={clsx(
-              "h-11 w-full rounded-lg border bg-card pl-10 pr-14 font-mono text-[14px] outline-none placeholder:text-[#71717a]",
+              "h-11 w-full rounded-lg border bg-card pl-10 pr-14 font-mono text-[14px] outline-none placeholder:text-[#8b8b94]",
               compiled.error ? "border-bad" : "border-border focus:border-accent",
             )}
           />
@@ -361,13 +367,13 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
             .*
           </button>
         </div>
-        <div role="group" aria-label="Level" className="flex flex-wrap gap-1.5">
+        <div role="group" aria-label="Level" className="flex flex-wrap gap-1.5 max-md:w-full max-md:flex-nowrap max-md:overflow-x-auto max-md:[scrollbar-width:none]">
           <button
             type="button"
             aria-pressed={filter.levels === null}
             onClick={() => setFilter((f) => ({ ...f, levels: null }))}
             className={clsx(
-              "h-10 rounded-lg border px-3 text-[14px] transition-colors",
+              "h-10 shrink-0 whitespace-nowrap rounded-lg border px-3 text-[14px] transition-colors",
               filter.levels === null ? "border-[#3f3f46] bg-[#27272a] font-medium text-text" : "border-border text-muted hover:text-text",
             )}
           >
@@ -383,7 +389,7 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
                 onClick={() => setFilter((f) => ({ ...f, levels: toggleLevel(f.levels, l) }))}
                 title={filter.levels ? "Click to add or remove this level" : "Show only this level; click others to add them"}
                 className={clsx(
-                  "h-10 rounded-lg border px-3 text-[14px] transition-colors",
+                  "h-10 shrink-0 whitespace-nowrap rounded-lg border px-3 text-[14px] transition-colors",
                   on ? "border-[#3f3f46] bg-[#27272a] font-medium text-text" : "border-border text-muted hover:text-text",
                 )}
               >
@@ -392,7 +398,15 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
             );
           })}
         </div>
-        <StorageControl mode={mode} setMode={setMode} stored={!!storeDays} split={split} />
+        {filter.levels && (
+          <p className="basis-full text-[13px] text-muted">
+            Showing {filter.levels.map((l) => levelLabel[l].toLowerCase()).join(", ")} only. Click more levels to add them, or{" "}
+            <button type="button" className="text-link hover:underline" onClick={() => setFilter((f) => ({ ...f, levels: null }))}>
+              show all
+            </button>
+            .
+          </p>
+        )}
       </div>
       {compiled.error && (
         <p role="alert" className="border-b border-border bg-bad/10 px-7 py-2 text-sm text-bad">
@@ -414,7 +428,6 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
       {/* Footer */}
       <footer className={clsx("flex flex-wrap items-center justify-between gap-4 border-t border-border text-[14px] text-muted", split ? "px-4 py-2" : "px-7 py-3")}>
         <span role="status">
-          {flash && <span className="mr-3 text-link">{flash}</span>}
           {footerText(mode, live, view.length, buf, stream.status, stream.error, paused, stored?.res)}
           {paused !== null && live && (
             <button type="button" onClick={() => setPaused(null)} className="ml-3 inline-flex items-center gap-1 text-link hover:underline">
@@ -431,6 +444,12 @@ export const LogPane = forwardRef<PaneHandle, Props>(function LogPane({ containe
           </span>
         )}
       </footer>
+      {flash && (
+        <p role="status" className="pointer-events-none absolute bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-border bg-[#1f1f24] px-4 py-2 text-sm shadow-xl">
+          {flash}
+        </p>
+      )}
+      {containerMenu.dialogs}
       {inspecting && <InspectDialog containerId={containerId} name={c?.name ?? d?.name ?? ""} onClose={() => setInspecting(false)} />}
     </section>
   );
@@ -458,58 +477,6 @@ function footerText(mode: Mode, live: boolean, shown: number, buf: LogBuffer, st
   if (status === "ended") return `${base} · stream ended (container stopped)`;
   if (status === "connecting") return `${base} · connecting…`;
   return `${base} · ${paused === null ? "following" : "paused"}`;
-}
-
-function StorageControl({ mode, setMode, stored, split }: { mode: Mode; setMode: (m: Mode) => void; stored: boolean; split: boolean }) {
-  const [jumping, setJumping] = useState(false);
-  const [when, setWhen] = useState("");
-  if (!stored) {
-    return (
-      <span className={clsx("text-[14px] text-muted", split && "hidden")} title="Turn on log storage in the server's settings to search history">
-        Live tail · not stored
-      </span>
-    );
-  }
-  return (
-    <div className="flex items-center gap-2">
-      <div role="group" aria-label="Source" className="flex rounded-lg border border-border p-0.5">
-        {(["live", "stored"] as const).map((k) => (
-          <button
-            key={k}
-            type="button"
-            aria-pressed={mode.kind === k}
-            onClick={() => setMode({ kind: k })}
-            className={clsx("rounded-md px-3 py-1.5 text-[14px]", mode.kind === k ? "bg-[#27272a] text-text" : "text-muted hover:text-text")}
-          >
-            {k === "live" ? "Live" : "Stored"}
-          </button>
-        ))}
-      </div>
-      {jumping ? (
-        <form
-          className="flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const ts = new Date(when).getTime();
-            if (!Number.isNaN(ts)) setMode({ kind: "jump", ts });
-            setJumping(false);
-          }}
-        >
-          <label htmlFor="jump-at" className="sr-only">
-            Jump to time
-          </label>
-          <input id="jump-at" type="datetime-local" step="1" required value={when} onChange={(e) => setWhen(e.target.value)} className="h-9 rounded-lg border border-border bg-card px-2 text-sm [color-scheme:dark]" />
-          <Button size="sm" type="submit">
-            Go
-          </Button>
-        </form>
-      ) : (
-        <Button size="sm" variant="ghost" onClick={() => setJumping(true)} title="Jump to a time in stored logs">
-          <Clock size={15} /> {!split && "Jump to time"}
-        </Button>
-      )}
-    </div>
-  );
 }
 
 /** The virtualised list. Follows the end while `follow` is on. */
@@ -662,7 +629,7 @@ const Row = memo(function Row({ e, open, onToggle, highlight, prefs }: { e: Show
               ))}
             </>
           ) : (
-            <Hl text={e.msg} re={highlight} />
+            <Hl text={e.msg} re={highlight} color={prefs.colors ? e.color : undefined} />
           )}
           {e.repeat && e.repeat > 1 && (
             <span className="ml-2 rounded bg-[#27272a] px-1.5 font-sans text-[12px] text-muted" title={`The same line ${e.repeat} times in a row`}>
@@ -673,14 +640,14 @@ const Row = memo(function Row({ e, open, onToggle, highlight, prefs }: { e: Show
             (open || e.cont.length <= 6 ? (
               e.cont.map((c, i) => (
                 <span key={i} className="block text-[#d4d4d8]">
-                  <Hl text={c} re={highlight} />
+                  <Hl text={c} re={highlight} color={prefs.colors ? e.contColor?.[i] : undefined} />
                 </span>
               ))
             ) : (
               <>
                 {e.cont.slice(0, 3).map((c, i) => (
                   <span key={i} className="block text-[#d4d4d8]">
-                    <Hl text={c} re={highlight} />
+                    <Hl text={c} re={highlight} color={prefs.colors ? e.contColor?.[i] : undefined} />
                   </span>
                 ))}
                 <span className="block text-muted">… {e.cont.length - 3} more lines (click to expand)</span>
@@ -716,14 +683,15 @@ function ViewMenu({ prefs, split }: { prefs: LogPrefs; split?: boolean }) {
     { key: "showDate", label: "Show the date", hint: "Date as well as time" },
     { key: "compact", label: "Compact", hint: "Tighter rows, so more lines fit" },
     { key: "highlightErrors", label: "Highlight errors", hint: "Tint error rows" },
+    { key: "colors", label: "App colours", hint: "Colours the app wrote itself" },
     { key: "fold", label: "Fold repeated lines", hint: "The same line in a row shows once, with a count" },
     { key: "readable", label: "Readable JSON", hint: "Lead a JSON line with its message" },
   ];
   return (
     <Menu.Root>
       <Menu.Trigger asChild>
-        <Button size={split ? "sm" : "md"} aria-label="View options">
-          <SlidersHorizontal size={15} /> {!split && "View"}
+        <Button size={split ? "sm" : "md"} className="px-3" title="How lines look" aria-label="View options">
+          <SlidersHorizontal size={15} />
         </Button>
       </Menu.Trigger>
       <Menu.Portal>
@@ -767,8 +735,9 @@ function ViewMenu({ prefs, split }: { prefs: LogPrefs; split?: boolean }) {
   );
 }
 
-function Hl({ text, re }: { text: string; re: RegExp | null }) {
-  if (!re) return <>{text}</>;
+/** A line's text: search hits marked, or in the app's own colours. */
+function Hl({ text, re, color }: { text: string; re: RegExp | null; color?: string }) {
+  if (!re) return color ? <AnsiHtml text={color} /> : <>{text}</>;
   return (
     <>
       {highlightParts(text, re).map((p, i) =>
@@ -791,12 +760,12 @@ function LiveStats({ c, compact, host }: { c: ContainerRow; compact?: boolean; h
   const cell = "flex items-center gap-2 rounded-md border border-border px-2.5 py-1 text-[13px]";
   return (
     <div className={clsx("mt-2 flex flex-wrap gap-2", compact && "text-[12px]")}>
-      <span className={cell} title="Network: received and sent per second">
+      <span className={clsx(cell, "max-md:hidden")} title="Network: received and sent per second">
         <span className="text-muted">NET</span>
         <span className="tabular">↓ {rate(c.netRx)}</span>
         <span className="tabular">↑ {rate(c.netTx)}</span>
       </span>
-      <span className={cell} title="Disk: read and written per second">
+      <span className={clsx(cell, "max-md:hidden")} title="Disk: read and written per second">
         <span className="text-muted">DISK</span>
         <span className="tabular">r {rate(c.blkRead)}</span>
         <span className="tabular">w {rate(c.blkWrite)}</span>
@@ -804,7 +773,7 @@ function LiveStats({ c, compact, host }: { c: ContainerRow; compact?: boolean; h
       <span className={cell}>
         <span className="text-muted">CPU</span>
         <span className="tabular text-right" title="Share of the whole server's CPU">
-          {c.cpu < 10 ? c.cpu.toFixed(1) : Math.round(c.cpu)}%{host?.cores ? <span className="text-muted"> of {host.cores} cores</span> : null}
+          {cpuPct(c.cpu)}{host?.cores ? <span className="text-muted"> of {host.cores} cores</span> : null}
         </span>
         {!compact && (
           <span className="w-24">
@@ -840,7 +809,7 @@ export function LogPreview({ prefs }: { prefs: LogPrefs }) {
   const sample: Shown[] = useMemo(() => {
     const e = (i: number, level: LogLevel, msg: string, stream: "out" | "err" = "out", cont: string[] = []): Entry => ({ id: i, ts: base + i * 1730, stream, level, msg, cont });
     const list: Entry[] = [
-      e(1, "info", "server listening on :8080"),
+      { ...e(1, "info", "[INF] server listening on :8080"), color: "\x1b[36m[INF]\x1b[0m server listening on \x1b[1m:8080\x1b[0m" },
       e(2, "warn", "slow query: SELECT * FROM photos took 1840 ms"),
       e(3, "error", "request failed: connection refused", "err", ["    at Db.connect (db.ts:41:7)", "    at async Worker.run (worker.ts:12:3)"]),
       e(4, "info", '{"time":"2026-12-18T21:35:39Z","level":"info","msg":"GET /api/orders","status":200,"duration_ms":42}'),
@@ -872,7 +841,7 @@ const menuItem = "flex cursor-pointer items-center gap-2.5 rounded-md px-3 py-2 
 
 function Keys({ k }: { k: string[] }) {
   return (
-    <span className="ml-auto flex gap-1 pl-4">
+    <span className="ml-auto hidden gap-1 pl-4 md:flex">
       {k.map((x) => (
         <kbd key={x} className="rounded border border-border px-1.5 font-mono text-[11px] text-muted">
           {x}
@@ -884,6 +853,8 @@ function Keys({ k }: { k: string[] }) {
 
 /** The pane's ⋮ menu, grouped like the shortcuts it lists. */
 function MoreMenu({
+  containerItems,
+  keys,
   split,
   pinned,
   admin,
@@ -892,6 +863,9 @@ function MoreMenu({
   shown,
   on,
 }: {
+  containerItems: ReactNode;
+  /** Single-key shortcuts are on, so show them. */
+  keys: boolean;
   split: boolean;
   pinned: boolean;
   admin: boolean;
@@ -904,18 +878,18 @@ function MoreMenu({
   return (
     <Menu.Root>
       <Menu.Trigger asChild>
-        <Button size={split ? "sm" : "md"} aria-label="More log actions" className={split ? "" : "w-11 px-0"}>
+        <Button size={split ? "sm" : "md"} aria-label="More log actions" className="px-3">
           <EllipsisVertical size={16} />
         </Button>
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Content align="end" sideOffset={6} className="z-50 min-w-64 rounded-lg border border-border bg-card p-1 shadow-xl">
+        <Menu.Content align="end" sideOffset={6} className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-64 overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-xl">
           <Menu.Label className={label}>Logs</Menu.Label>
           <Menu.Item className={menuItem} onSelect={on.search}>
             <Search size={15} /> Search <Keys k={["Ctrl", "F"]} />
           </Menu.Item>
           <Menu.Item className={menuItem} onSelect={on.pin}>
-            <Pin size={15} /> {pinned ? "Unpin" : "Pin"} <Keys k={["P"]} />
+            <Pin size={15} /> {pinned ? "Unpin" : "Pin"} {keys && <Keys k={["P"]} />}
           </Menu.Item>
           <Menu.Item className={menuItem} onSelect={on.clear}>
             <Eraser size={15} /> Clear <Keys k={["Ctrl", "Shift", "L"]} />
@@ -923,7 +897,7 @@ function MoreMenu({
           <Menu.Separator className="my-1 h-px bg-divider" />
           <Menu.Label className={label}>Export</Menu.Label>
           <Menu.Item className={menuItem} onSelect={on.download}>
-            <Download size={15} /> Download ({shown.toLocaleString()} lines) <Keys k={["D"]} />
+            <Download size={15} /> Download ({shown.toLocaleString()} lines) {keys && <Keys k={["D"]} />}
           </Menu.Item>
           {storesLogs && (
             <Menu.Item asChild className={menuItem}>
@@ -933,7 +907,7 @@ function MoreMenu({
             </Menu.Item>
           )}
           <Menu.Item className={menuItem} onSelect={on.copyLogs}>
-            <Copy size={15} /> Copy logs <Keys k={["C"]} />
+            <Copy size={15} /> Copy logs {keys && <Keys k={["C"]} />}
           </Menu.Item>
           <Menu.Item className={menuItem} onSelect={on.copyLink}>
             <Link2 size={15} /> Copy link to these logs
@@ -941,8 +915,9 @@ function MoreMenu({
           <Menu.Separator className="my-1 h-px bg-divider" />
           <Menu.Label className={label}>Container</Menu.Label>
           <Menu.Item className={menuItem} onSelect={on.inspect} disabled={!admin} title={admin ? undefined : "Admins only"}>
-            <Info size={15} /> Inspect <Keys k={["I"]} />
+            <Info size={15} /> Inspect {keys && <Keys k={["I"]} />}
           </Menu.Item>
+          {containerItems}
         </Menu.Content>
       </Menu.Portal>
     </Menu.Root>
@@ -975,15 +950,16 @@ function RangeMenu({
   split: boolean;
 }) {
   const [custom, setCustom] = useState(false);
+  const [jumping, setJumping] = useState(false);
   const label =
-    mode.kind === "live" ? "Live" : mode.kind === "since" ? mode.label : mode.kind === "range" ? "Custom" : mode.kind === "stored" ? "Stored" : "Jump";
+    mode.kind === "live" ? "Live" : mode.kind === "since" ? mode.label : mode.kind === "range" ? "Custom" : mode.kind === "stored" ? "Stored" : new Date(mode.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const head = "px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-muted";
   const tick = (on: boolean) => <Check size={14} className={on ? "text-text" : "invisible"} aria-hidden />;
   return (
     <>
       <Menu.Root>
         <Menu.Trigger asChild>
-          <Button size={split ? "sm" : "md"} aria-label="Time range and filters">
+          <Button size={split ? "sm" : "md"} aria-label={`Time range and filters: ${label}`}>
             <Clock size={15} /> {label}
             <span className="flex gap-0.5" aria-hidden title="Streams shown">
               <span className={clsx("size-2 rounded-full", filter.stream !== "err" ? "bg-[#60a5fa]" : "bg-[#3f3f46]")} />
@@ -993,7 +969,7 @@ function RangeMenu({
           </Button>
         </Menu.Trigger>
         <Menu.Portal>
-          <Menu.Content align="start" sideOffset={6} className="z-50 max-h-[80vh] min-w-60 overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-xl">
+          <Menu.Content align="start" sideOffset={6} className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-60 overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-xl">
             <Menu.Label className={head}>Time range</Menu.Label>
             <Menu.Item className={menuItem} onSelect={() => setMode({ kind: "live" })}>
               {tick(mode.kind === "live")} Live
@@ -1006,6 +982,18 @@ function RangeMenu({
             <Menu.Item className={menuItem} onSelect={() => setCustom(true)}>
               {tick(mode.kind === "range")} <CalendarRange size={15} className="-ml-0.5" /> Custom range…
             </Menu.Item>
+            {keeps ? (
+              <>
+                <Menu.Item className={menuItem} onSelect={() => setMode({ kind: "stored" })}>
+                  {tick(mode.kind === "stored")} All stored logs
+                </Menu.Item>
+                <Menu.Item className={menuItem} onSelect={() => setJumping(true)}>
+                  {tick(mode.kind === "jump")} Jump to a time…
+                </Menu.Item>
+              </>
+            ) : (
+              <p className="max-w-60 px-3 pb-2 pt-1 text-xs text-muted">Not stored: only what Docker still has. Turn on log storage in the server's settings to search older logs.</p>
+            )}
             <Menu.Separator className="my-1 h-px bg-divider" />
             <Menu.Label className={head}>Streams</Menu.Label>
             {(
@@ -1050,6 +1038,15 @@ function RangeMenu({
           </Menu.Content>
         </Menu.Portal>
       </Menu.Root>
+      {jumping && (
+        <JumpTo
+          onClose={() => setJumping(false)}
+          onPick={(ts) => {
+            setMode({ kind: "jump", ts });
+            setJumping(false);
+          }}
+        />
+      )}
       {custom && (
         <CustomRange
           keeps={keeps}
@@ -1064,15 +1061,46 @@ function RangeMenu({
   );
 }
 
+/** Local time in the shape a datetime-local input wants. */
+function localInput(ms: number): string {
+  return new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+/** Stored lines around one moment. */
+function JumpTo({ onClose, onPick }: { onClose: () => void; onPick: (ts: number) => void }) {
+  const [when, setWhen] = useState(localInput(Date.now()));
+  return (
+    <Modal open onOpenChange={(o) => !o && onClose()} title="Jump to a time" description="Shows the stored lines around that moment.">
+      <form
+        className="mt-4 space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const ts = new Date(when).getTime();
+          if (!Number.isNaN(ts)) onPick(ts);
+        }}
+      >
+        <label className="block text-[15px]">
+          Time
+          <input type="datetime-local" step="1" required value={when} onChange={(e) => setWhen(e.target.value)} className="mt-1.5 h-11 w-full rounded-lg border border-border bg-input px-3 [color-scheme:dark]" />
+        </label>
+        <div className="flex justify-end gap-3">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary">
+            Jump
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 /** From and to, in local time. Without stored logs only what Docker still
  * has can be shown (the tail since "from", cut at "to"). */
 function CustomRange({ keeps, onClose, onPick }: { keeps: boolean; onClose: () => void; onPick: (from: number, to: number) => void }) {
-  const local = (ms: number) => {
-    const d = new Date(ms - new Date().getTimezoneOffset() * 60_000);
-    return d.toISOString().slice(0, 16);
-  };
-  const [from, setFrom] = useState(local(Date.now() - 3_600_000));
-  const [to, setTo] = useState(local(Date.now()));
+  const [from, setFrom] = useState(localInput(Date.now() - 3_600_000));
+  const [to, setTo] = useState(localInput(Date.now()));
   const [error, setError] = useState("");
   return (
     <Modal open onOpenChange={(o) => !o && onClose()} title="Custom range" description={keeps ? "Read from stored logs." : "This container's logs aren't stored, so this shows what Docker still has: up to 5,000 lines from the start, cut at the end."}>

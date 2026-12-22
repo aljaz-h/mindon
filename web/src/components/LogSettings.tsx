@@ -11,7 +11,7 @@ import { ConfirmDialog, Modal } from "./Modal";
 import { Button, Card, CardHeader, EmptyState, Pill, Skeleton } from "./ui";
 
 const inputClass =
-  "h-11 rounded-lg border border-border bg-input px-3 text-[15px] outline-none placeholder:text-[#71717a] focus:border-accent disabled:text-muted";
+  "h-11 rounded-lg border border-border bg-input px-3 text-[15px] outline-none placeholder:text-[#8b8b94] focus:border-accent disabled:text-muted";
 
 function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (

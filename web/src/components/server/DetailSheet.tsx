@@ -128,7 +128,7 @@ function CPUDetail({ systemId, range }: { systemId: string; range: RangeName }) 
             title={`Core ${c}`}
             subtitle="Busy time"
             series={[{ label: `Core ${c}`, color: coreColors[i], values: values(d, `core|${c}`) }]}
-            range="auto"
+            cap={100}
             height={120}
             format={(v) => pct(v)}
           />
@@ -178,6 +178,7 @@ function DiskDetail({ systemId, range }: { systemId: string; range: RangeName })
       <ChartCard
         {...common}
         title="I/O utilization"
+        cap={100}
         subtitle="Share of time the disk was busy"
         series={[{ label: "Busy", color: "#60a5fa", values: k("util") }]}
         format={(v) => pct(v, v < 10 ? 1 : 0)}

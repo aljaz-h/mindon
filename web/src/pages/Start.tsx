@@ -11,7 +11,7 @@ import { iconForHint, TileIcon } from "../components/start/TileIcon";
 import { Button, Card, CardHeader, EmptyState, ErrorBox, Skeleton, StatusDot } from "../components/ui";
 import { t } from "../i18n";
 import { api } from "../lib/api";
-import { bytes, pct } from "../lib/format";
+import { bytes, cpuPct } from "../lib/format";
 import { keys, useContainers, useImageUpdates, useIncidents, useMonitors, useStart, useStartSuggestions } from "../lib/queries";
 import { hostOf, layout, move, tileLookup, type TileLive } from "../lib/start";
 import type { StartGroup, StartPage as StartData, StartSettings, StartTile, TileSuggestion } from "../lib/types";
@@ -183,7 +183,7 @@ function Tile({ tile, live, editing, onEdit, onMove }: { tile: StartTile; live: 
           {container &&
             (container.state === "running" ? (
               <span className="font-mono">
-                {pct(container.cpu)} · {bytes(container.mem)}
+                {cpuPct(container.cpu)} · {bytes(container.mem)}
               </span>
             ) : (
               <span className="text-bad">{container.state}</span>

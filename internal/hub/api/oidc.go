@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
+
 	"github.com/aljaz-h/mindon/internal/hub/auth"
 	"github.com/aljaz-h/mindon/internal/hub/config"
 	"github.com/aljaz-h/mindon/internal/hub/store"
@@ -22,9 +26,8 @@ import (
 
 // oidcClient signs people in with an OpenID Connect provider (Authentik,
 // Authelia, Keycloak, Google, …) using the authorization code flow with
-// PKCE. The ID token comes straight from the token endpoint over TLS, which
-// OpenID Connect Core §3.1.3.7 accepts in place of a signature check; the
-// issuer, audience, expiry and nonce are still verified.
+// PKCE. go-oidc checks the ID token's signature, issuer, audience and
+// expiry; the nonce is compared here.
 type oidcClient struct {
 	cfg  config.OIDC
 	http *http.Client
@@ -40,6 +43,38 @@ type oidcMeta struct {
 	AuthURL  string `json:"authorization_endpoint"`
 	TokenURL string `json:"token_endpoint"`
 	UserInfo string `json:"userinfo_endpoint"`
+	JWKSURL  string `json:"jwks_uri"`
+
+	verifier *oidc.IDTokenVerifier
+}
+
+// oidcAlgs are the signatures accepted on ID tokens. HS256 is signed with the
+// client secret: Authentik does that when no signing key is chosen.
+var oidcAlgs = []string{oidc.RS256, oidc.RS384, oidc.RS512, oidc.ES256, oidc.ES384, oidc.ES512, oidc.PS256, oidc.PS384, oidc.PS512, oidc.EdDSA, "HS256"}
+
+// oidcKeys checks a signature with the provider's published keys, or with
+// the client secret for HS256. The algorithm picks which kind of key is
+// used, so a public key can never pass as a shared secret.
+type oidcKeys struct {
+	remote oidc.KeySet // nil when the provider publishes no keys
+	secret string
+}
+
+func (k oidcKeys) VerifySignature(ctx context.Context, jwt string) ([]byte, error) {
+	sig, err := jose.ParseSigned(jwt, []jose.SignatureAlgorithm{jose.HS256})
+	if err != nil { // any other algorithm
+		if k.remote == nil {
+			return nil, errors.New("the provider publishes no signing keys")
+		}
+		return k.remote.VerifySignature(ctx, jwt)
+	}
+	if k.secret == "" {
+		return nil, errors.New("signed with the client secret, but MINDON_OIDC_CLIENT_SECRET is not set")
+	}
+	if len(k.secret) < 32 {
+		return nil, errors.New("signed with the client secret, which is too short to be safe (32 characters or more), or choose a signing key at the provider")
+	}
+	return sig.Verify([]byte(k.secret))
 }
 
 type oidcFlow struct {
@@ -77,16 +112,23 @@ func (o *oidcClient) discover(ctx context.Context) (*oidcMeta, error) {
 	if m.AuthURL == "" || m.TokenURL == "" {
 		return nil, errors.New("provider settings lack authorization or token endpoint")
 	}
-	// The ID token's signature is not checked because it comes straight
-	// from the token endpoint over TLS; without TLS that trust is gone.
-	for _, u := range []string{o.cfg.Issuer, m.TokenURL} {
-		if !secureURL(u) {
+	// Codes, the client secret and the signing keys travel over these.
+	for _, u := range []string{o.cfg.Issuer, m.TokenURL, m.JWKSURL} {
+		if u != "" && !secureURL(u) {
 			return nil, fmt.Errorf("%s must use https", u)
 		}
 	}
 	if strings.TrimRight(m.Issuer, "/") != o.cfg.Issuer {
 		return nil, fmt.Errorf("provider says its issuer is %q, not %q", m.Issuer, o.cfg.Issuer)
 	}
+	keys := oidcKeys{secret: o.cfg.ClientSecret}
+	if m.JWKSURL != "" {
+		// Keys are fetched when first needed and again when an unknown one
+		// appears, long after this request ends.
+		keys.remote = oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), o.http), m.JWKSURL)
+	}
+	m.verifier = oidc.NewVerifier(m.Issuer, keys, &oidc.Config{ClientID: o.cfg.ClientID, SupportedSigningAlgs: oidcAlgs,
+		Now: func() time.Time { return time.Now().Add(-time.Minute) }}) // forgive a minute of clock drift
 	o.mu.Lock()
 	o.meta, o.fetched = &m, time.Now()
 	o.mu.Unlock()
@@ -174,30 +216,10 @@ func ssoFail(w http.ResponseWriter, r *http.Request, msg string) {
 }
 
 type idClaims struct {
-	Iss           string          `json:"iss"`
-	Sub           string          `json:"sub"`
-	Aud           json.RawMessage `json:"aud"`
-	Exp           int64           `json:"exp"`
-	Nonce         string          `json:"nonce"`
-	Email         string          `json:"email"`
-	EmailVerified any             `json:"email_verified"`
-	Name          string          `json:"name"`
-}
-
-func (c idClaims) hasAudience(id string) bool {
-	var one string
-	if json.Unmarshal(c.Aud, &one) == nil {
-		return one == id
-	}
-	var many []string
-	if json.Unmarshal(c.Aud, &many) == nil {
-		for _, a := range many {
-			if a == id {
-				return true
-			}
-		}
-	}
-	return false
+	Sub           string `json:"sub"`
+	Email         string `json:"email"`
+	EmailVerified any    `json:"email_verified"`
+	Name          string `json:"name"`
 }
 
 // verified reads email_verified, which some providers send as a string.
@@ -291,25 +313,20 @@ func (s *Server) oidcExchange(r *http.Request, code string, flow oidcFlow) (idCl
 	if resp.StatusCode != http.StatusOK || tok.IDToken == "" {
 		return claims, fmt.Errorf("token endpoint answered %s %s", resp.Status, tok.Error)
 	}
-	parts := strings.Split(tok.IDToken, ".")
-	if len(parts) != 3 {
-		return claims, errors.New("malformed ID token")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
-	if err != nil || json.Unmarshal(raw, &claims) != nil {
-		return claims, errors.New("malformed ID token")
-	}
+	id, err := meta.verifier.Verify(oidc.ClientContext(r.Context(), o.http), tok.IDToken)
+	var expired *oidc.TokenExpiredError
 	switch {
-	case strings.TrimRight(claims.Iss, "/") != o.cfg.Issuer:
-		return claims, errors.New("ID token from the wrong issuer")
-	case !claims.hasAudience(o.cfg.ClientID):
-		return claims, errors.New("ID token for another client")
-	case time.Unix(claims.Exp, 0).Before(time.Now().Add(-time.Minute)):
+	case errors.As(err, &expired):
 		return claims, errors.New("ID token expired: check the hub's clock")
-	case claims.Nonce != flow.nonce:
+	case err != nil:
+		return claims, err
+	case subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(flow.nonce)) != 1:
 		return claims, errors.New("ID token nonce mismatch")
-	case claims.Sub == "":
+	case id.Subject == "":
 		return claims, errors.New("ID token has no subject")
+	}
+	if err := id.Claims(&claims); err != nil {
+		return claims, errors.New("malformed ID token")
 	}
 	// Some providers only put the email in userinfo.
 	if claims.Email == "" && meta.UserInfo != "" && tok.AccessToken != "" {

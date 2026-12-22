@@ -239,10 +239,11 @@ var detailGroups = map[string][]string{
 	"disk": {"disk|"},
 	"fs":   {"fs|"},
 	"net":  {"net|"},
+	"gpu":  {"gpu|"},
 }
 
 // systemDetail returns the finer series behind a server's detail charts.
-// GET /api/systems/{id}/detail?group=cpu|disk|fs|net&range=1h
+// GET /api/systems/{id}/detail?group=cpu|disk|fs|net|gpu&range=1h
 func (s *Server) systemDetail(w http.ResponseWriter, r *http.Request) {
 	rg, ok := parseRange(r)
 	if !ok {
@@ -251,7 +252,7 @@ func (s *Server) systemDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	prefixes, ok := detailGroups[r.URL.Query().Get("group")]
 	if !ok {
-		writeError(w, http.StatusBadRequest, "group must be cpu, disk, fs or net")
+		writeError(w, http.StatusBadRequest, "group must be cpu, disk, fs, net or gpu")
 		return
 	}
 	id := chi.URLParam(r, "id")

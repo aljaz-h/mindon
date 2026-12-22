@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { clsx } from "clsx";
 import { Cpu, HardDrive, MemoryStick } from "lucide-react";
 import type { ReactNode } from "react";
-import { bytes, pct, percentOf, timeAgo } from "../../lib/format";
+import { bytes, cpuPct, pct, percentOf, timeAgo, version } from "../../lib/format";
 import { useHostSeries, useSystem } from "../../lib/queries";
 import { ContainerIcon } from "../ContainerIcon";
 import { MiniBars } from "../MiniBars";
@@ -48,7 +48,7 @@ export function HostSummary({ systemId, now, onOpen }: { systemId: string; now: 
           <p className="mt-1 text-[15px] text-muted">
             {list.length} containers · {running} running
             {d.dockerVersion && ` · Docker ${d.dockerVersion}`}
-            {d.agentVersion && ` · agent ${d.agentVersion}`}
+            {d.agentVersion && ` · agent ${version(d.agentVersion)}`}
           </p>
         </div>
         <Link to="/servers/$id" params={{ id: d.id }} className="text-sm text-link hover:underline">
@@ -106,7 +106,7 @@ export function HostSummary({ systemId, now, onOpen }: { systemId: string; now: 
               <button type="button" disabled={!c.id} onClick={() => onOpen(c.id)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-card-hover">
                 <ContainerIcon image={c.image} name={c.name} health={c.health} dot={c.state === "running" ? "bg-ok" : "bg-[#71717a]"} />
                 <span className="min-w-0 flex-1 truncate font-mono text-[15px]">{c.name}</span>
-                <span className="tabular w-16 text-right text-[14px] text-muted">{c.state === "running" ? pct(c.cpu) : "stopped"}</span>
+                <span className="tabular w-16 text-right text-[14px] text-muted">{c.state === "running" ? cpuPct(c.cpu) : "stopped"}</span>
                 <span className="tabular w-20 text-right text-[14px] text-muted">{c.state === "running" ? bytes(c.mem) : ""}</span>
               </button>
             </li>

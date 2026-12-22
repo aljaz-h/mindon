@@ -16,6 +16,8 @@ export interface TimeChartProps {
   stacked?: boolean;
   /** Fixed y range, or "auto" (0 to the top with headroom). */
   range?: [number, number] | "auto";
+  /** The most an "auto" range may reach, like 100 for a percentage. */
+  cap?: number;
   height?: number;
   format: (v: number) => string;
   /** Accessible name. */
@@ -87,7 +89,7 @@ interface Hover {
  * tooltip listing every series at the cursor. Follows its column's width,
  * keeps its data when it redraws, and reads by touch.
  */
-export function TimeChart({ ts, series, stacked, range = "auto", height = 180, format, label, longRange, total, maxRows = Infinity, onHover }: TimeChartProps) {
+export function TimeChart({ ts, series, stacked, range = "auto", cap = Infinity, height = 180, format, label, longRange, total, maxRows = Infinity, onHover }: TimeChartProps) {
   const box = useRef<HTMLDivElement>(null);
   const el = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
@@ -124,7 +126,7 @@ export function TimeChart({ ts, series, stacked, range = "auto", height = 180, f
         y: {
           range: (_u, _min, max) => {
             if (range !== "auto") return range;
-            return [0, max > 0 ? max * 1.15 : 1];
+            return [0, Math.min(max > 0 ? max * 1.15 : 1, cap)];
           },
         },
       },

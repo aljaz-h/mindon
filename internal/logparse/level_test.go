@@ -51,6 +51,13 @@ func TestTraceFatalAndOrder(t *testing.T) {
 		{`{"level":20,"msg":"x"}`, Debug},
 		{"TRACE entering handler", Trace},
 		{"[critical] disk gone", Fatal},
+		// Serilog and friends (Sonarr, Radarr, Jellyfin).
+		{"[22:14:02] [INF] ImportListSyncService: done", Info},
+		{"[22:14:02] [WRN] DownloadDecisionMaker: slow", Warn},
+		{"[22:14:02 ERR] request failed", Error},
+		{"[22:14:02] [DBG] tick", Debug},
+		{"[22:14:02] [FTL] host terminated", Fatal},
+		{"temperature inf at sensor", ""},
 	} {
 		if got := Detect("out", c.msg); got != c.want {
 			t.Errorf("Detect(%q) = %q, want %q", c.msg, got, c.want)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/aljaz-h/mindon/internal/hub/ingest"
 	"github.com/aljaz-h/mindon/internal/hub/store"
+	"github.com/aljaz-h/mindon/internal/protocol"
 )
 
 // Metric is something a rule can watch.
@@ -28,6 +29,9 @@ var Metrics = []Metric{
 	{Scope: "system", Name: "memory", Label: "Memory", Unit: "%"},
 	{Scope: "system", Name: "disk", Label: "Disk (fullest mount)", Unit: "%"},
 	{Scope: "system", Name: "temperature", Label: "Temperature", Unit: "°C"},
+	{Scope: "system", Name: "gpu_temperature", Label: "GPU temperature", Unit: "°C"},
+	{Scope: "system", Name: "gpu_memory", Label: "GPU memory (fullest card)", Unit: "%"},
+	{Scope: "system", Name: "disk_health", Label: "Disk failing or wearing out", Binary: true},
 	{Scope: "system", Name: "offline", Label: "Server offline", Binary: true},
 	{Scope: "container", Name: "cpu", Label: "CPU", Unit: "%"},
 	{Scope: "container", Name: "memory", Label: "Memory (of its limit)", Unit: "%"},
@@ -111,6 +115,9 @@ func systemReading(r store.AlertRule, sys store.System, snap ingest.Snapshot, on
 	if !online || h == nil || now.Sub(time.UnixMilli(snap.HostTS)) > stale {
 		return reading{}
 	}
+	if r.Metric == "disk_health" {
+		return diskHealthReading(sys.Name, h.DiskHealth)
+	}
 	var v float64
 	label, unit, where := "", "%", ""
 	switch r.Metric {
@@ -136,12 +143,60 @@ func systemReading(r store.AlertRule, sys store.System, snap ingest.Snapshot, on
 			return reading{}
 		}
 		v, label, unit = *h.TempMax, "Temperature", "°C"
+	case "gpu_temperature", "gpu_memory":
+		found := false
+		label = "GPU memory"
+		if r.Metric == "gpu_temperature" {
+			label, unit = "GPU temperature", "°C"
+		}
+		for _, g := range h.GPUs {
+			p := 0.0
+			switch {
+			case r.Metric == "gpu_temperature" && g.Temp != nil:
+				p = *g.Temp
+			case r.Metric == "gpu_memory" && g.MemTotal > 0:
+				p = float64(g.MemUsed) / float64(g.MemTotal) * 100
+			default:
+				continue
+			}
+			if !found || p > v {
+				v, where, found = p, " ("+g.Name+")", true
+			}
+		}
+		if !found {
+			return reading{}
+		}
 	default:
 		return reading{}
 	}
 	return reading{known: true, value: val(v), cond: compare(r.Operator, v, r.Threshold),
 		what: fmt.Sprintf("%s on %s%s at %.0f%s", label, sys.Name, where, v, unit),
 		back: fmt.Sprintf("%s on %s%s back to %.0f%s", label, sys.Name, where, v, unit)}
+}
+
+// diskHealthReading fires while any drive is failing or wearing out. Drives
+// that can't be read say nothing either way.
+func diskHealthReading(system string, disks []protocol.DiskHealth) reading {
+	known := false
+	var bad []string
+	for _, d := range disks {
+		switch d.Status {
+		case protocol.DiskOK:
+			known = true
+		case protocol.DiskWarn, protocol.DiskFailing:
+			known = true
+			name := d.Name
+			if d.Model != "" {
+				name += " (" + d.Model + ")"
+			}
+			verb := " is wearing out: "
+			if d.Status == protocol.DiskFailing {
+				verb = " is failing: "
+			}
+			bad = append(bad, name+verb+strings.Join(d.Reasons, ", "))
+		}
+	}
+	return reading{known: known, cond: len(bad) > 0, what: "Disk on " + system + ": " + strings.Join(bad, "; "), back: "Disks on " + system + " are healthy"}
 }
 
 // containerReading evaluates a container rule. ranBefore says the engine
@@ -229,6 +284,7 @@ func Defaults() []store.AlertRule {
 		{Name: "Server offline", Scope: "system", Metric: "offline", Operator: ">", ForSec: 120, Severity: "bad", Enabled: true, Builtin: "system_offline"},
 		{Name: "Host memory high", Scope: "system", Metric: "memory", Operator: ">", Threshold: 95, ForSec: 300, Severity: "warn", Enabled: true, Builtin: "host_memory"},
 		{Name: "Disk almost full", Scope: "system", Metric: "disk", Operator: ">", Threshold: 90, ForSec: 600, Severity: "warn", Enabled: true, Builtin: "host_disk"},
+		{Name: "Disk failing or wearing out", Scope: "system", Metric: "disk_health", Operator: ">", Severity: "bad", Enabled: true, Builtin: "disk_health"},
 		{Name: "Container crashed", Scope: "container", Metric: "stopped", Operator: ">", ForSec: 0, Severity: "bad", Enabled: true, Builtin: "container_crashed"},
 		{Name: "Container restart loop", Scope: "container", Metric: "restarting", Operator: ">", ForSec: 60, Severity: "warn", Enabled: true, Builtin: "container_restarting"},
 		{Name: "Container memory near limit", Scope: "container", Metric: "memory", Operator: ">", Threshold: 90, ForSec: 120, Severity: "warn", Enabled: true, Builtin: "container_memory"},

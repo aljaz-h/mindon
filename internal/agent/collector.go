@@ -24,6 +24,8 @@ type Collector struct {
 	host     hostState
 	detail   detailState
 	dockerDF dockerDiskCache
+	gpu      gpuCache
+	smart    diskHealthCache
 	mu       sync.Mutex
 	prev     map[string]containerPrev
 	inspect  map[string]inspectEntry

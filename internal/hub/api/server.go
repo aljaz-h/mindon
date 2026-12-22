@@ -166,6 +166,10 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/monitors/{id}/series", s.monitorSeries)
 			r.Get("/notifications", s.listNotifications)
 			r.Get("/channels", s.listChannels)
+			// Devices belong to a person in a browser, never to an API key.
+			r.With(requireSession).Get("/push", s.getPush)
+			r.With(requireSession).Post("/push/devices", s.addPushDevice)
+			r.With(requireSession).Delete("/push/devices/{id}", s.deletePushDevice)
 			r.Get("/maintenance", s.listMaintenance)
 			r.Get("/status-pages", s.listStatusPages)
 			r.Get("/status-pages/{id}", s.getStatusPage)

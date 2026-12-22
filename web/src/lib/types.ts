@@ -86,6 +86,8 @@ export interface HostMetrics {
   memTotal: number;
   memCache?: number;
   docker?: DockerDisk;
+  gpus?: Gpu[];
+  diskHealth?: DiskHealth[];
   swapUsed: number;
   swapTotal: number;
   diskRead: number;
@@ -98,6 +100,35 @@ export interface HostMetrics {
   load15: number;
   uptime: number;
   disks: DiskUsage[] | null;
+}
+
+/** An NVIDIA card; values it doesn't report are missing. */
+export interface Gpu {
+  index: number;
+  name: string;
+  util?: number;
+  memUsed: number;
+  memTotal: number;
+  temp?: number;
+  power?: number;
+}
+
+/** A drive's own health report (SMART). */
+export interface DiskHealth {
+  name: string;
+  type: "sata" | "nvme";
+  model?: string;
+  serial?: string;
+  status: "ok" | "warn" | "failing" | "unknown";
+  reasons?: string[];
+  asleep?: boolean;
+  temp?: number;
+  wear?: number;
+  powerOnHours?: number;
+  written?: number;
+  errors?: number;
+  error?: string;
+  at?: number;
 }
 
 export type SystemStatus = "pending" | "online" | "offline";
@@ -256,13 +287,13 @@ export interface SystemContainerSeries {
   containers: { id: number; name: string; cpu: (number | null)[]; mem: (number | null)[]; net?: (number | null)[] }[];
 }
 
-/** Detail series keyed like "cpu|user", "core|0", "disk|sda|util", "fs|/|used", "net|eth0|rx". */
+/** Detail series keyed like "cpu|user", "core|0", "disk|sda|util", "fs|/|used", "net|eth0|rx", "gpu|0|util". */
 export interface DetailSeries {
   ts: number[];
   series: Record<string, (number | null)[]>;
 }
 
-export type DetailGroup = "cpu" | "disk" | "fs" | "net";
+export type DetailGroup = "cpu" | "disk" | "fs" | "net" | "gpu";
 
 /** Docker's own disk use, from `docker system df`. */
 export interface DockerDisk {
@@ -447,7 +478,21 @@ export interface Suggestion {
   reason: string;
 }
 
-export type ChannelType = "discord" | "telegram" | "ntfy" | "gotify" | "slack" | "email" | "webhook";
+export type ChannelType = "discord" | "telegram" | "ntfy" | "gotify" | "slack" | "email" | "webhook" | "push" | "shoutrrr";
+
+export interface PushDevice {
+  id: number;
+  name: string;
+  createdAt: number;
+  lastSentAt: number;
+}
+
+export interface PushStatus {
+  publicKey: string;
+  devices: PushDevice[];
+  /** An enabled push channel exists. */
+  channel: boolean;
+}
 
 export interface ChannelConfig {
   webhookUrl?: string;

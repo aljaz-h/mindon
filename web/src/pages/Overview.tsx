@@ -17,13 +17,13 @@ import type { IncidentRow, MindonEvent, Overview } from "../lib/types";
 
 function SummaryCard({ label, value, unit, foot, footClass }: { label: string; value: ReactNode; unit?: string; foot: ReactNode; footClass?: string }) {
   return (
-    <Card className="px-6 py-5">
-      <p className="text-[16px] text-muted">{label}</p>
+    <Card className="min-w-0 px-4 py-4 sm:px-6 sm:py-5">
+      <p className="text-[14px] text-muted sm:text-[16px]">{label}</p>
       <p className="mt-2 flex items-baseline gap-1.5">
-        <span className="tabular text-[36px] font-semibold leading-none tracking-tight">{value}</span>
-        {unit && <span className="text-[20px] font-medium text-muted">{unit}</span>}
+        <span className="tabular text-[28px] font-semibold sm:text-[36px] leading-none tracking-tight">{value}</span>
+        {unit && <span className="text-[15px] font-medium text-muted sm:text-[20px]">{unit}</span>}
       </p>
-      <p className={clsx("mt-3 text-[15px]", footClass ?? "text-muted")}>{foot}</p>
+      <p className={clsx("mt-2 text-[13px] sm:mt-3 sm:text-[15px]", footClass ?? "text-muted")}>{foot}</p>
     </Card>
   );
 }
@@ -50,27 +50,27 @@ function IncidentBanner({ incidents, now }: { incidents: IncidentRow[]; now: num
   return (
     <div className="mb-8 space-y-3">
       {incidents.slice(0, 3).map((i) => (
-        <Link
-          key={i.id}
-          to="/incidents/$id"
-          params={{ id: String(i.id) }}
-          role="alert"
-          className={clsx(
-            "flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[12px] border px-5 py-4 hover:brightness-110",
-            i.severity === "bad" ? "border-bad/40 bg-[#1f0d0e]" : "border-warn/40 bg-[#1a1608]",
-          )}
-        >
-          <StatusDot level={i.severity} pulse={i.status === "open"} />
-          <span className="text-[16px] font-semibold">
-            {i.title} <span className="font-normal text-muted">· {clockDuration(now - i.startedAt)}</span>
-          </span>
-          {i.linked && (
-            <span className="min-w-0 basis-full truncate text-[15px] text-muted md:flex-1 md:basis-auto">
-              <span className="text-text">Linked:</span> {i.linked}
+        <div key={i.id} role="alert">
+          <Link
+            to="/incidents/$id"
+            params={{ id: String(i.id) }}
+            className={clsx(
+              "flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[12px] border px-5 py-4 hover:brightness-110",
+              i.severity === "bad" ? "border-bad/40 bg-[#1f0d0e]" : "border-warn/40 bg-[#1a1608]",
+            )}
+          >
+            <StatusDot level={i.severity} pulse={i.status === "open"} />
+            <span className="text-[16px] font-semibold">
+              {i.title} <span className="font-normal text-muted">· {clockDuration(now - i.startedAt)}</span>
             </span>
-          )}
-          <span className="ml-auto whitespace-nowrap text-[15px] text-link">Open timeline →</span>
-        </Link>
+            {i.linked && (
+              <span className="min-w-0 basis-full truncate text-[15px] text-muted md:flex-1 md:basis-auto">
+                <span className="text-text">Linked:</span> {i.linked}
+              </span>
+            )}
+            <span className="ml-auto whitespace-nowrap text-[15px] text-link">Open timeline →</span>
+          </Link>
+        </div>
       ))}
       {incidents.length > 3 && (
         <Link to="/incidents" className="block text-sm text-link hover:underline">
@@ -99,7 +99,7 @@ function MonitorsCard({ now }: { now: number }) {
           icon={<Activity size={28} />}
           title="No monitors yet"
           action={
-            <Link to="/monitors" className="text-link hover:underline">
+            <Link to="/monitors" className="text-link underline">
               Add a monitor →
             </Link>
           }
@@ -130,7 +130,7 @@ function Summary({ data }: { data: Overview }) {
   const c = t.containers;
   const stopped = [c.stopped ? `${c.stopped} stopped` : "", c.restarting ? `${c.restarting} restarting` : "", c.unhealthy ? `${c.unhealthy} unhealthy` : ""].filter(Boolean);
   return (
-    <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="mb-8 grid grid-cols-2 gap-3 sm:gap-6 xl:grid-cols-4">
       <SummaryCard
         label="Servers"
         value={t.online}
@@ -194,7 +194,7 @@ export function OverviewPage() {
         title="Dashboard"
         subtitle={
           data ? (
-            <span className="flex items-center gap-1.5">
+            <span>
               {data.totals.servers} {data.totals.servers === 1 ? "server" : "servers"} · {data.totals.containers.total} containers ·{" "}
               <span className={status === "open" ? "text-muted" : "text-warn"}>{status === "open" ? "live" : "reconnecting…"}</span>
             </span>
@@ -207,7 +207,7 @@ export function OverviewPage() {
       {q.error ? (
         <ErrorBox error={q.error} />
       ) : !data ? (
-        <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mb-8 grid grid-cols-2 gap-3 sm:gap-6 xl:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-[150px]" />
           ))}

@@ -13,7 +13,7 @@ function Choice<T extends string>({ label, hint, value, options, onChange }: { l
         <p className="font-medium">{label}</p>
         {hint && <p className="text-sm text-muted">{hint}</p>}
       </div>
-      <div role="radiogroup" aria-label={label} className="flex rounded-lg border border-border bg-input p-0.5">
+      <div role="radiogroup" aria-label={label} className="flex max-w-full flex-wrap rounded-lg border border-border bg-input p-0.5">
         {options.map(([v, text]) => (
           <button
             key={v}
@@ -63,6 +63,7 @@ export function LogViewerCards() {
             onChange={(v) => setLogPrefs({ levelDot: v === "dot" })}
           />
           <Toggle prefs={p} k="readable" label="Readable JSON" hint="Lead a JSON line with its message and dim the other fields." />
+          <Toggle prefs={p} k="colors" label="App colours" hint="Show the colours an app writes in its own logs. Live logs only: stored lines are plain text." />
           <Toggle prefs={p} k="wrap" label="Soft wrap" hint="Wrap long lines instead of scrolling sideways." />
           <Toggle prefs={p} k="compact" label="Compact" hint="Tighter rows, so more lines fit." />
           <Toggle prefs={p} k="highlightErrors" label="Highlight error rows" hint="The level keeps its colour either way." />
@@ -95,6 +96,7 @@ export function LogViewerCards() {
           <Toggle prefs={p} k="showStopped" label="Show stopped containers" hint="Hidden ones still show while selected or searched for." />
           <Toggle prefs={p} k="groupStacks" label="Group by stack" hint="By Compose project, Swarm stack, the mindon.group label, or a shared name." />
           <Toggle prefs={p} k="appIcons" label="App icons" hint="From the icons bundled with Mindon, never fetched from the internet." />
+          <Toggle prefs={p} k="singleKeys" label="Single-key shortcuts" hint="P pins, D downloads, C copies and I inspects the container you're reading. Never while typing." />
           <Toggle prefs={p} k="ctrlF" label="Search logs with Ctrl+F" hint="Replaces the browser's find while you read logs; / always works too." />
         </div>
       </Card>

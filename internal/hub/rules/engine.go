@@ -42,17 +42,25 @@ func New(st *store.Store, alerts Alerts, snap func(string) ingest.Snapshot, onli
 		pending: map[string]time.Time{}, ranBefore: map[string]bool{}}
 }
 
+// rulesVersion is "2" since 0.10 added the disk health rule.
+const rulesVersion = "2"
+
 // SeedDefaults adds the default rules once per database.
 func SeedDefaults(ctx context.Context, st *store.Store) error {
-	if v, _ := st.GetKV(ctx, "rules_seeded"); v != "" {
+	seeded, _ := st.GetKV(ctx, "rules_seeded")
+	if seeded == rulesVersion {
 		return nil
 	}
 	for _, r := range Defaults() {
+		// Databases from before a default existed get just that one, once.
+		if seeded != "" && r.Builtin != "disk_health" {
+			continue
+		}
 		if _, err := st.SaveAlertRule(ctx, r); err != nil {
 			return fmt.Errorf("seed rule %s: %w", r.Name, err)
 		}
 	}
-	return st.SetKV(ctx, "rules_seeded", "1")
+	return st.SetKV(ctx, "rules_seeded", rulesVersion)
 }
 
 // Run evaluates every interval until ctx ends.

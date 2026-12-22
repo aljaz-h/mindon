@@ -9,6 +9,7 @@ import { keys, useChannels, useNotifications } from "../../lib/queries";
 import type { Channel, ChannelConfig, ChannelType } from "../../lib/types";
 import { canManage, useMe } from "../auth";
 import { Check, Field, headersToText, inputClass, textareaClass, textToHeaders } from "../form";
+import { ServiceField } from "./ServiceField";
 import { ConfirmDialog, Modal } from "../Modal";
 import { Button, Card, CardHeader, EmptyState, Pill, Skeleton } from "../ui";
 
@@ -22,6 +23,8 @@ export const channelLabels: Record<ChannelType, string> = {
   gotify: "Gotify",
   email: "Email (SMTP)",
   webhook: "Webhook",
+  push: "Phones & browsers",
+  shoutrrr: "More services",
 };
 
 const DEFAULT_TEMPLATE = `{
@@ -60,7 +63,7 @@ export function ChannelsCard() {
         </div>
       ) : list.length === 0 ? (
         <EmptyState icon={<Bell size={26} />} title="No channels yet">
-          Add Discord, Slack, Telegram, ntfy, Gotify, email or a webhook. Monitors send one message when they go down and one when they're back.
+          Add Discord, Slack, Telegram, ntfy, Gotify, email, a webhook or push to your phone. Monitors send one message when they go down and one when they're back.
         </EmptyState>
       ) : (
         <ul className="px-6 pb-2">
@@ -276,6 +279,10 @@ function TypeFields({
   setHeaders: (v: string) => void;
 }) {
   switch (type) {
+    case "push":
+      return <p className="text-[15px] text-muted">Sends to every phone and browser where someone turned on push, under “Push on this device”.</p>;
+    case "shoutrrr":
+      return <ServiceField value={cfg.url} onChange={(v) => set({ url: v })} />;
     case "discord":
       return (
         <>

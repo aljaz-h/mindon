@@ -1,7 +1,8 @@
 # Mindon hub: web app + API + agent gateway + local agent in one image.
 #   docker build -f deploy/Dockerfile -t mindon .
 ARG NODE_IMAGE=node:22-alpine
-ARG GO_IMAGE=golang:1.26-alpine
+ARG GO_IMAGE=golang:1.27-alpine
+# The -nvidia tags use a base with glibc, which nvidia-smi needs.
 ARG BASE_IMAGE=alpine:3.21
 
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web

@@ -9,15 +9,16 @@ import { canEdit, canManage, useMe } from "../components/auth";
 import { Switch } from "../components/Modal";
 import { ChartCard } from "../components/ChartCard";
 import { rainbow } from "../components/TimeChart";
+import { DiskHealthCard } from "../components/server/DiskHealthCard";
 import { DetailSheet, type DetailKind } from "../components/server/DetailSheet";
 import { PageHeader } from "../components/PageHeader";
 import { Button, Card, CardHeader, Chip, EmptyState, ErrorBox, Pill, Skeleton } from "../components/ui";
 import { api } from "../lib/api";
-import { bytes, level, longDuration, pct, percentOf, rate, shortDuration, shortKernel, shortOS, timeAgo } from "../lib/format";
+import { bytes, cpuPct, level, longDuration, pct, percentOf, rate, shortDuration, shortKernel, shortOS, timeAgo, version } from "../lib/format";
 import { useNow, useStored } from "../lib/hooks";
 import { isCrashLooping } from "../lib/live";
 import { keys, useHostSeries, useLogSettings, useSystem, useSystemContainerSeries, useSystemDetail } from "../lib/queries";
-import type { HostSeries, LiveContainer, RangeName, SystemDetail } from "../lib/types";
+import type { Gpu, HostSeries, LiveContainer, RangeName, SystemDetail } from "../lib/types";
 import { EventFeed } from "./Overview";
 
 const RANGES: readonly RangeName[] = ["1h", "12h", "24h", "7d", "30d"];
@@ -110,7 +111,7 @@ function Chips({ d }: { d: SystemDetail }) {
     d.cpuModel && `${d.cpuModel.replace(/\(R\)|\(TM\)|CPU|Processor/g, "").replace(/\s+/g, " ").trim()}${d.cores ? ` · ${d.cores} cores` : ""}`,
     d.ramBytes > 0 && `${bytes(d.ramBytes)} RAM`,
     uptime > 0 && d.status === "online" && `Up ${longDuration(uptime)}`,
-    d.agentVersion && `Agent v${d.agentVersion}`,
+    d.agentVersion && `Agent ${version(d.agentVersion)}`,
   ].filter(Boolean) as string[];
   return (
     <div className="mt-4 flex flex-wrap gap-2.5">
@@ -185,6 +186,31 @@ function Charts({ d, series, range, loading, layout }: { d: SystemDetail; series
   const hasContainers = (d.containerList ?? []).length > 0;
   const [detail, setDetail] = useState<DetailKind | null>(null);
   const fs = useSystemDetail(d.id, "fs", range);
+  const gpu = useSystemDetail(d.id, "gpu", range);
+  const gpuChart = (key: string, title: string, subtitle: string, format: (v: number) => string, live: (g: Gpu) => number | undefined, opts: { cap?: number; range?: [number, number] } = {}) => {
+    const ids = Object.keys(gpu.data?.series ?? {}).filter((k) => k.startsWith("gpu|") && k.endsWith(`|${key}`)).sort();
+    if (ids.length === 0) return null;
+    const colors = ids.length === 1 ? ["#4ade80"] : rainbow(ids.length);
+    const nameOf = (id: string) => h?.gpus?.find((g) => String(g.index) === id)?.name;
+    const vals = (h?.gpus ?? []).map(live).filter((v): v is number => v != null);
+    return (
+      <ChartCard
+        key={`gpu-${key}`}
+        ts={gpu.data!.ts}
+        rangeLabel={range}
+        title={title}
+        subtitle={ids.length === 1 ? (nameOf(ids[0].split("|")[1]) ?? "NVIDIA GPU") : subtitle}
+        series={ids.map((k, i) => {
+          const id = k.split("|")[1];
+          return { label: ids.length === 1 ? title : `${id}: ${nameOf(id) ?? "GPU"}`, color: colors[i], values: gpu.data!.series[k] };
+        })}
+        current={vals.length ? Math.max(...vals) : null}
+        format={format}
+        {...opts}
+      />
+    );
+  };
+  const vram = Math.max(0, ...(h?.gpus ?? []).map((g) => g.memTotal));
   const mounts2 = useMemo(() => {
     const out = new Set<string>();
     for (const k of Object.keys(fs.data?.series ?? {})) if (k.startsWith("fs|")) out.add(k.split("|")[1]);
@@ -204,6 +230,7 @@ function Charts({ d, series, range, loading, layout }: { d: SystemDetail; series
       <ChartCard
         {...common}
         title="CPU usage"
+        cap={100}
         onDetails={() => setDetail("cpu")}
         subtitle={d.cores ? `Average across ${d.cores} cores` : "All cores"}
         series={[{ label: "CPU", color: "#60a5fa", values: s?.cpu ?? [] }]}
@@ -261,6 +288,10 @@ function Charts({ d, series, range, loading, layout }: { d: SystemDetail; series
         format={(v) => `${Math.round(v)}°C`}
         empty="No temperature sensors found on this machine"
       />
+      {gpuChart("util", "GPU usage", "Busiest card shown", (v) => pct(v), (g) => g.util, { cap: 100 })}
+      {gpuChart("mem", "GPU memory", "Fullest card shown", (v) => bytes(v), (g) => g.memUsed, vram ? { range: [0, vram] } : {})}
+      {gpuChart("temp", "GPU temperature", "Hottest card shown", (v) => `${Math.round(v)}°C`, (g) => g.temp)}
+      {gpuChart("power", "GPU power", "Hungriest card shown", (v) => `${Math.round(v)} W`, (g) => g.power)}
       {mounts2.length > 0 && fs.data
         ? mounts2.map((m) => {
             const used = fs.data!.series[`fs|${m}|used`] ?? [];
@@ -346,7 +377,7 @@ function ContainerChart({ systemId, range, kind }: { systemId: string; range: Ra
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter…"
-            className="h-9 w-32 shrink-0 rounded-lg border border-border bg-input px-3 text-sm outline-none placeholder:text-[#71717a] focus:border-accent sm:w-40"
+            className="h-9 w-32 shrink-0 rounded-lg border border-border bg-input px-3 text-sm outline-none placeholder:text-[#8b8b94] focus:border-accent sm:w-40"
           />
         </>
       }
@@ -462,7 +493,7 @@ function ContainersCard({ d, now }: { d: SystemDetail; now: number }) {
                   <td className="px-5 py-4">
                     <ContainerStatus c={c} now={now} />
                   </td>
-                  <td className="tabular px-5 py-4">{c.state === "running" ? pct(c.cpu) : <span className="text-muted">—</span>}</td>
+                  <td className="tabular px-5 py-4">{c.state === "running" ? cpuPct(c.cpu) : <span className="text-muted">—</span>}</td>
                   <td className="tabular px-5 py-4">
                     <MemCell c={c} hostRam={d.ramBytes} />
                   </td>
@@ -696,8 +727,8 @@ export function ServerDetailPage() {
 
   return (
     <>
-      <div className="mb-8 flex flex-wrap items-start justify-between gap-6">
-        <div className="min-w-0">
+      <div className="mb-8 flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between lg:gap-6">
+        <div className="min-w-0 flex-1">
           <nav aria-label="Breadcrumb" className="mb-3 text-[15px] text-muted">
             <Link to="/servers" className="hover:text-text">
               Servers
@@ -710,7 +741,7 @@ export function ServerDetailPage() {
           </div>
           <Chips d={d} />
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-3">
           <RangePicker value={range} onChange={setRange} />
           <LayoutMenu
             layout={{ display, width }}
@@ -789,6 +820,7 @@ export function ServerDetailPage() {
       ) : (
         <>
           <Charts d={d} series={series.data} range={range} loading={series.isLoading} layout={{ display, width }} />
+          {(d.host?.diskHealth?.length ?? 0) > 0 && <DiskHealthCard disks={d.host!.diskHealth!} now={now} />}
           <ContainersCard d={d} now={now} />
           <Card className="mt-8">
             <CardHeader title="Recent events" />

@@ -97,20 +97,19 @@ function NavLink({ item, mode, onNavigate }: { item: NavItem; mode: Mode; onNavi
       className={clsx(linkClass, "relative", iconOnly && "justify-center")}
       activeOptions={{ exact: item.to === "/" }}
       title={item.label}
-      aria-label={iconOnly ? item.label : undefined}
     >
       {item.icon}
-      <span className={clsx("flex-1", iconOnly ? "sr-only" : mode === "rail" ? "hidden lg:inline" : "")}>{item.label}</span>
+      <span className={clsx("flex-1", iconOnly ? "sr-only" : mode === "rail" ? "sr-only lg:not-sr-only" : "")}>{item.label}</span>
       {!!item.badge && (
         <span
-          aria-label={item.badgeTone === "warn" ? t("nav.imageUpdates", { count: item.badge }) : t("nav.ongoing", { count: item.badge })}
           className={clsx(
             item.badgeTone === "warn" ? "bg-warn" : "bg-bad",
             "min-w-5 rounded-full px-1.5 text-center text-[12px] font-semibold leading-5 text-bg",
             mode === "full" ? "" : iconOnly ? "absolute right-1 top-1" : "absolute right-1 top-1 lg:static",
           )}
         >
-          {item.badge}
+          <span aria-hidden>{item.badge}</span>
+          <span className="sr-only">{item.badgeTone === "warn" ? t("nav.imageUpdates", { count: item.badge }) : t("nav.ongoing", { count: item.badge })}</span>
         </span>
       )}
     </Link>
@@ -128,11 +127,10 @@ function UpdateNotice({ mode }: { mode: Mode }) {
       to="/settings"
       search={{ tab: "about" }}
       title={label}
-      aria-label={mode === "icons" ? label : undefined}
       className={clsx("mb-2 flex items-center gap-3 rounded-lg px-3 py-2 text-[14px] text-link hover:bg-card-hover", mode === "icons" && "justify-center")}
     >
       <ArrowUpCircle size={18} aria-hidden />
-      <span className={clsx(mode === "icons" ? "sr-only" : mode === "rail" ? "hidden lg:inline" : "")}>{label}</span>
+      <span className={clsx(mode === "icons" ? "sr-only" : mode === "rail" ? "sr-only lg:not-sr-only" : "")}>{label}</span>
     </Link>
   );
 }
@@ -274,14 +272,16 @@ function UserMenu({ mode }: { mode: Mode }) {
           "flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2 text-left text-muted outline-none hover:bg-card-hover hover:text-text focus-visible:ring-2 focus-visible:ring-accent",
           iconOnly && "justify-center",
         )}
-        aria-label={t("nav.accountMenu", { name })}
+        aria-label={t("nav.accountMenu", { name, role: t(`users.roleName.${u.role}` as const) })}
         title={name}
       >
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#27272a] text-[14px] font-semibold text-text" aria-hidden>
-          {initial}
-        </span>
+        <span
+          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#27272a] text-[14px] font-semibold text-text before:content-[attr(data-initial)]"
+          data-initial={initial}
+          aria-hidden
+        />
         <span className={clsx("min-w-0 flex-1", iconOnly ? "sr-only" : mode === "rail" ? "hidden lg:block" : "")}>
-          <span className="block truncate text-[15px] text-text">{name}</span>
+          <span className="block truncate text-[15px] text-text">{name}</span>{" "}
           <span className="block truncate text-[13px]">{t(`users.roleName.${u.role}` as const)}</span>
         </span>
 

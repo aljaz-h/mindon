@@ -136,7 +136,7 @@ function Palette({ onClose, openDialog, notify }: { onClose: () => void; openDia
       overlayClassName="fixed inset-0 z-40 bg-black/60"
       contentClassName="fixed left-1/2 top-[10vh] z-50 w-[min(640px,94vw)] -translate-x-1/2 overflow-hidden rounded-xl border border-border bg-card shadow-2xl sm:top-[15vh]"
     >
-      <Command.Input placeholder={t("palette.placeholder")} className="h-14 w-full border-b border-border bg-transparent px-5 text-[16px] outline-none placeholder:text-[#71717a]" />
+      <Command.Input placeholder={t("palette.placeholder")} className="h-14 w-full border-b border-border bg-transparent px-5 text-[16px] outline-none placeholder:text-[#8b8b94]" />
       <Command.List className="max-h-[60vh] overflow-y-auto p-2 sm:max-h-[50vh]">
         <Command.Empty className="px-3 py-6 text-center text-sm text-muted">{t("palette.empty")}</Command.Empty>
 

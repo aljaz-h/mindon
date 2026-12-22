@@ -32,6 +32,9 @@ func (s *Server) static() http.Handler {
 		p := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if p != "" && p != "index.html" {
 			if fi, err := fs.Stat(s.Web, p); err == nil && !fi.IsDir() {
+				if p == "sw.js" {
+					w.Header().Set("Cache-Control", "no-cache") // the push service worker must update with the hub
+				}
 				if strings.HasPrefix(p, "assets/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				}

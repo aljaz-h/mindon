@@ -1,6 +1,12 @@
 package api
 
 import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/aljaz-h/mindon/internal/hub/auth"
 	"github.com/aljaz-h/mindon/internal/hub/config"
@@ -311,15 +319,37 @@ type fakeIdP struct {
 	verified bool
 	nonce    string
 	sub      string
+	secret   string
+	key      *rsa.PrivateKey
+	// sign overrides how ID tokens are signed.
+	sign func(claims []byte) string
+}
+
+func signJWT(t *testing.T, alg jose.SignatureAlgorithm, key any, claims []byte) string {
+	t.Helper()
+	sg, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: key}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := sg.Sign(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := sig.CompactSerialize()
+	return out
 }
 
 func newFakeIdP(t *testing.T) *fakeIdP {
-	p := &fakeIdP{email: "sso@example.com", verified: true, sub: "u-42"}
+	p := &fakeIdP{email: "sso@example.com", verified: true, sub: "u-42", secret: "shh"}
+	p.key, _ = rsa.GenerateKey(rand.Reader, 2048)
 	mux := http.NewServeMux()
+	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &p.key.PublicKey, Algorithm: "RS256", Use: "sig"}}})
+	})
 	p.Server = httptest.NewServer(mux)
 	t.Cleanup(p.Close)
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": p.URL, "authorization_endpoint": p.URL + "/authorize", "token_endpoint": p.URL + "/token"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": p.URL, "authorization_endpoint": p.URL + "/authorize", "token_endpoint": p.URL + "/token", "jwks_uri": p.URL + "/jwks"})
 	})
 	mux.HandleFunc("/authorize", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -332,12 +362,15 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		id, secret, _ := r.BasicAuth()
-		if id != "mindon" || secret != "shh" || r.FormValue("code") != "abc" || r.FormValue("code_verifier") == "" {
+		if id != "mindon" || secret != p.secret || r.FormValue("code") != "abc" || r.FormValue("code_verifier") == "" {
 			http.Error(w, `{"error":"invalid_grant"}`, 400)
 			return
 		}
 		claims, _ := json.Marshal(map[string]any{"iss": p.URL, "aud": "mindon", "sub": p.sub, "exp": time.Now().Add(time.Minute).Unix(), "nonce": p.nonce, "email": p.email, "email_verified": p.verified, "name": "Sso User"})
-		tok := "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString(claims) + ".sig"
+		if p.sign == nil {
+			p.sign = func(c []byte) string { return signJWT(t, jose.RS256, p.key, c) }
+		}
+		tok := p.sign(claims)
 		_ = json.NewEncoder(w).Encode(map[string]string{"id_token": tok, "access_token": "at", "token_type": "Bearer"})
 	})
 	return p
@@ -416,6 +449,42 @@ func TestSingleSignOnSignup(t *testing.T) {
 	r2.Body.Close()
 	if !strings.Contains(r2.Request.URL.String(), "sso_error") {
 		t.Fatalf("forged callback: %s", r2.Request.URL)
+	}
+}
+
+func TestSingleSignOnChecksSignatures(t *testing.T) {
+	idp := newFakeIdP(t)
+	idp.secret = strings.Repeat("client-secret-", 4)
+	h := newTestHubWith(t, config.Config{OIDC: config.OIDC{Issuer: idp.URL, ClientID: "mindon", ClientSecret: idp.secret, SignupRole: "viewer"}})
+	h.setup(t)
+	other, _ := rsa.GenerateKey(rand.Reader, 2048)
+	pub, _ := x509.MarshalPKIXPublicKey(&idp.key.PublicKey)
+	for name, sign := range map[string]func([]byte) string{
+		"unsigned":    func(c []byte) string { return "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString(c) + "." },
+		"another key": func(c []byte) string { return signJWT(t, jose.RS256, other, c) },
+		"wrong secret": func(c []byte) string {
+			return signJWT(t, jose.HS256, []byte("not the client secret, but long enough"), c)
+		},
+		"public key as secret": func(c []byte) string { return signJWT(t, jose.HS256, pub, c) },
+		"changed after signing": func(c []byte) string {
+			p := strings.Split(signJWT(t, jose.RS256, idp.key, c), ".")
+			return p[0] + "." + base64.RawURLEncoding.EncodeToString(bytes.Replace(c, []byte("u-42"), []byte("u-43"), 1)) + "." + p[2]
+		},
+	} {
+		idp.sign = sign
+		if _, final := ssoLogin(t, h); !strings.Contains(final, "sso_error") {
+			t.Errorf("%s: signed in", name)
+		}
+	}
+	// Authentik without a signing key signs with the client secret.
+	idp.sign = func(c []byte) string {
+		m := hmac.New(sha256.New, []byte(idp.secret))
+		in := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256"}`)) + "." + base64.RawURLEncoding.EncodeToString(c)
+		m.Write([]byte(in))
+		return in + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+	}
+	if _, final := ssoLogin(t, h); strings.Contains(final, "sso_error") {
+		t.Errorf("client-secret signature refused: %s", final)
 	}
 }
 

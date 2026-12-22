@@ -395,7 +395,7 @@ type SystemContainerSeries struct {
 	Containers []ContainerTrack `json:"containers"`
 }
 
-// ContainerTrack is one container's CPU (percent), memory (bytes) and
+// ContainerTrack is one container's CPU (percent of the server), memory (bytes) and
 // network traffic (bytes per second, in and out together).
 type ContainerTrack struct {
 	ID   int64      `json:"id"`

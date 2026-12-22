@@ -12,6 +12,8 @@ export interface WireLine {
   s: "out" | "err";
   m: string;
   l?: LogLevel;
+  /** The text with its colour codes, when it has any. */
+  c?: string;
 }
 
 /** A displayed entry: one line plus the continuation lines grouped under it. */
@@ -22,6 +24,10 @@ export interface Entry {
   level: LogLevel;
   msg: string;
   cont: string[];
+  /** msg with its colour codes, when it has any. */
+  color?: string;
+  /** The same for cont, by index. */
+  contColor?: Record<number, string>;
 }
 
 const LEVEL_RANK: Record<LogLevel, number> = { "": 0, trace: 1, debug: 2, info: 3, warn: 4, error: 5, fatal: 6 };
@@ -59,6 +65,7 @@ export class LogBuffer {
       const tbStart = /^Traceback \(most recent call last\):/.test(ln.m);
       if (close && (isContinuation(ln.m) || this.traceback)) {
         prev.cont.push(ln.m);
+        if (ln.c) (prev.contColor ??= {})[prev.cont.length - 1] = ln.c;
         // A Python traceback ends with its first unindented line ("ValueError: …").
         if (this.traceback && !/^[ \t]/.test(ln.m)) this.traceback = false;
         if (LEVEL_RANK[level] > LEVEL_RANK[prev.level] && level !== "") {
@@ -68,10 +75,11 @@ export class LogBuffer {
         }
       } else if (close && tbStart) {
         prev.cont.push(ln.m);
+        if (ln.c) (prev.contColor ??= {})[prev.cont.length - 1] = ln.c;
         this.traceback = true;
       } else {
         this.traceback = tbStart;
-        this.entries.push({ id: this.nextId++, ts: ln.ts, stream: ln.s, level, msg: ln.m, cont: [] });
+        this.entries.push({ id: this.nextId++, ts: ln.ts, stream: ln.s, level, msg: ln.m, cont: [], ...(ln.c ? { color: ln.c } : {}) });
         this.counts[level]++;
       }
       this.total++;

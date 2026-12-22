@@ -79,7 +79,7 @@ export function SecurityCards() {
             ok={u.adminsWithout2fa.length === 0}
             title={`${u.withTwoFactor} of ${u.total} account${u.total === 1 ? " uses" : "s use"} two-factor sign-in`}
             action={
-              <Link to="/settings" className="text-link hover:underline">
+              <Link to="/settings" className="text-link underline">
                 Your account
               </Link>
             }
@@ -137,7 +137,7 @@ export function SecurityCards() {
             {d.metricsPublic ? "MINDON_METRICS_PUBLIC is on: anyone who can reach the hub can read the metrics." : "Prometheus reads it with a viewer API key."}
           </Row>
           <Row ok="info" title={`${d.apiKeys} API key${d.apiKeys === 1 ? "" : "s"}`} action={
-            <Link to="/settings" search={{ tab: "api" }} className="text-link hover:underline">
+            <Link to="/settings" search={{ tab: "api" }} className="text-link underline">
               Manage
             </Link>
           }>

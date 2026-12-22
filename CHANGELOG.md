@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.10.0 (2026-12-22): push notifications, disk health, GPUs, tidier logs
+
+### Added
+- **Push notifications** on phones and desktops, without another app: Settings → Notifications → Turn on, on each device. Messages are encrypted from the hub to the device. Needs HTTPS; on an iPhone, add Mindon to the Home Screen first.
+- **More notification services** through one URL (shoutrrr): Pushover, Matrix, Teams, Signal, Mattermost, Rocket.Chat, Zulip, Google Chat, Home Assistant, Opsgenie, PagerDuty, Bark, Twilio, Pushbullet and others.
+- **Disk health** (SMART) for SATA and NVMe drives: healthy, wearing out or failing and why, temperature, life used, hours. Off by default because it needs raw access to the disks; see "Disk health and GPUs" in the README. A new built-in alert rule fires when a drive is failing or wearing out.
+- **NVIDIA GPUs:** usage, memory, temperature and power charts, and alert rules on GPU temperature and memory. In Docker, use the new `-nvidia` image tags.
+- **App colours in live logs:** lines keep the colours the app wrote. Can be turned off in the view options.
+
+### Security
+- **Single sign-on checks the ID token's signature** with the provider's published keys (or the client secret, for providers that sign with it; it then has to be at least 32 characters). Unsigned tokens are refused.
+
+### Accessibility
+- Every main page is checked against WCAG 2.1 AA with axe-core in the tests, and what it found is fixed.
+
+### Fixed
+- **Container CPU is a share of the server, 0-100%,** as it was labelled. It was shown the way Docker counts it (100% = one core), so on a server with several cores the Docker CPU chart could add up to far more than the server's own CPU. History is converted on the first start. **If you made an alert rule on container CPU, check its threshold:** 80% now means 80% of the whole server, not of one core.
+- Log levels written the Serilog way (`[INF]`, `[WRN]`, `[22:14:02 ERR]`: Sonarr, Radarr, Jellyfin and others) are recognised instead of "Unknown". Stored lines keep the level they were saved with.
+- Agent versions no longer read "vv0.9.0".
+- CPU charts never draw an axis above 100%.
+- Settings no longer scrolls sideways on phones.
+
+### Changed
+- **Log pane:** one ⋮ menu holds everything for the container, including Restart, Stop, Shell, Pull & recreate and Remove. "All stored logs" and "Jump to a time" moved into the time range menu, replacing the separate Live / Stored switch.
+- Filtering by level says so in words, with a "show all" link. Copy, download, pin and clear confirm with a short message.
+- The single-key log shortcuts (P, D, C, I) can be turned off in Settings → Log viewer.
+- **Server page:** the time range, layout and ⋯ buttons stay at the top right.
+- **Containers, one table:** the image sits under the name, and Health and Ports are hidden when no container has them, so it fits without scrolling.
+- Phones: a compact dashboard summary, a shorter log header and level buttons in one scrolling row.
+
 ## 0.9.0 (2026-12-19): one dashboard, server controls, a fuller log viewer
 
 ### Added

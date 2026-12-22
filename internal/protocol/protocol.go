@@ -133,11 +133,55 @@ type HostMetrics struct {
 	Disks     []DiskUsage `json:"disks"`
 	// Detail holds finer series for the detail charts (agents 0.8+), keyed
 	// like "cpu|user", "core|0", "disk|sda|util", "fs|/data|used",
-	// "net|eth0|rx" or "net|eth0|rxTotal". Rates are per second, percents
+	// "net|eth0|rx", "net|eth0|rxTotal" or "gpu|0|util". Rates are per second, percents
 	// 0-100, totals are counters.
 	Detail map[string]float64 `json:"detail,omitempty"`
 	// Docker is how much disk Docker uses, sent every 15 minutes at most.
 	Docker *DockerDisk `json:"docker,omitempty"`
+	// GPUs are the NVIDIA cards nvidia-smi lists (agents 0.10+).
+	GPUs []GPU `json:"gpus,omitempty"`
+	// DiskHealth is what the disks say about themselves (SMART), when the
+	// agent was allowed to ask. Read every 30 minutes, sent with every sample.
+	DiskHealth []DiskHealth `json:"diskHealth,omitempty"`
+}
+
+// GPU is one graphics card. Values the card doesn't report are nil.
+type GPU struct {
+	Index    int      `json:"index"`
+	Name     string   `json:"name"`
+	Util     *float64 `json:"util,omitempty"` // percent
+	MemUsed  uint64   `json:"memUsed"`
+	MemTotal uint64   `json:"memTotal"`
+	Temp     *float64 `json:"temp,omitempty"`  // °C
+	Power    *float64 `json:"power,omitempty"` // watts
+}
+
+// Disk health verdicts.
+const (
+	DiskOK      = "ok"
+	DiskWarn    = "warn"    // wearing out, or has bad sectors
+	DiskFailing = "failing" // the drive itself predicts failure
+	DiskUnknown = "unknown" // could not be read, see Error
+)
+
+// DiskHealth is one drive's health.
+type DiskHealth struct {
+	Name    string   `json:"name"` // sda, nvme0
+	Type    string   `json:"type"` // sata, nvme
+	Model   string   `json:"model,omitempty"`
+	Serial  string   `json:"serial,omitempty"`
+	Status  string   `json:"status"`
+	Reasons []string `json:"reasons,omitempty"`
+	// Asleep: the disk was in standby and left there; the rest is from the
+	// last time it was awake.
+	Asleep       bool     `json:"asleep,omitempty"`
+	Temp         *float64 `json:"temp,omitempty"` // °C
+	Wear         *float64 `json:"wear,omitempty"` // percent of rated life used
+	PowerOnHours uint64   `json:"powerOnHours,omitempty"`
+	Written      uint64   `json:"written,omitempty"` // bytes
+	Errors       uint64   `json:"errors,omitempty"`  // bad sectors or media errors
+	Error        string   `json:"error,omitempty"`   // why it could not be read
+	At           int64    `json:"at,omitempty"`      // unix ms
 }
 
 // DockerDisk is Docker's own disk use and what pruning would free.
@@ -186,7 +230,7 @@ type ContainerStat struct {
 	RepoDigests []string `json:"repoDigests,omitempty"`
 	// ImageVersion is the image's org.opencontainers.image.version label.
 	ImageVersion string  `json:"imageVersion,omitempty"`
-	CPU          float64 `json:"cpu"` // percent of one host (0-100 * cores normalised to 0-100)
+	CPU          float64 `json:"cpu"` // as Docker counts it: 100 = one core; the hub turns it into a share of the server
 	Mem          uint64  `json:"mem"`
 	MemLimit     uint64  `json:"memLimit"`
 	NetRx        float64 `json:"netRx"` // bytes/s
@@ -213,6 +257,8 @@ type LogsSubscribe struct {
 	Since    int64  `json:"since,omitempty"`
 	Tail     int    `json:"tail"`
 	Follow   bool   `json:"follow"`
+	// Colors asks for LogLine.Color as well (agents 0.10+).
+	Colors bool `json:"colors,omitempty"`
 }
 
 // LogsUnsubscribe stops a stream.
@@ -226,6 +272,9 @@ type LogLine struct {
 	Stream string `json:"s"`  // "out" or "err"
 	Msg    string `json:"m"`
 	Level  string `json:"l,omitempty"`
+	// Color is Msg with its terminal colour codes left in, when it has any
+	// and the subscriber asked. Everything else works on Msg.
+	Color string `json:"c,omitempty"`
 }
 
 // LogsChunk carries lines of one stream. End is set when the stream stopped

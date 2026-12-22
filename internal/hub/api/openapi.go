@@ -71,7 +71,7 @@ var routeTable = []apiRoute{
 	{method: "GET", path: "/api/containers/{id}/instances", tag: "Containers", summary: "Docker containers that had this name: the current one and those it replaced", auth: "viewer", out: []store.ContainerInstance{}},
 	{method: "GET", path: "/api/containers/{id}/inspect", tag: "Containers", summary: "docker inspect, with secret-looking environment values masked", auth: "admin"},
 	{method: "GET", path: "/api/security", tag: "Hub", summary: "Security overview: sign-in, two-factor use, proxies, container actions", auth: "admin", out: securityOverview{}},
-	{method: "GET", path: "/api/systems/{id}/detail", tag: "Servers", summary: "Detail series: CPU states and cores, disks, filesystems or interfaces", auth: "viewer", out: store.DetailSeries{}, query: []string{"group", "range"}},
+	{method: "GET", path: "/api/systems/{id}/detail", tag: "Servers", summary: "Detail series: CPU states and cores, disks, filesystems, interfaces or GPUs", auth: "viewer", out: store.DetailSeries{}, query: []string{"group", "range"}},
 	{method: "PUT", path: "/api/systems/{id}/settings", tag: "Servers", summary: "Container actions and log storage switches", auth: "admin", in: store.SystemSettings{}, out: store.System{}},
 	{method: "POST", path: "/api/systems/{id}/update", tag: "Servers", summary: "Ask the agent to install the latest release", auth: "admin", out: protocol.ActionResult{}},
 	{method: "POST", path: "/api/enrollments", tag: "Servers", summary: "Add a server: one-time token and install command", auth: "admin", in: obj{"name": ""}, out: enrollmentResponse{}},
@@ -141,6 +141,9 @@ var routeTable = []apiRoute{
 	{method: "POST", path: "/push/{token}", tag: "Monitors", summary: "Heartbeat for push monitors", out: obj{"ok": true}},
 
 	// Notifications
+	{method: "GET", path: "/api/push", tag: "Notifications", summary: "Your devices with push notifications, and the key browsers subscribe with (browser session only)", auth: "viewer", out: pushStatus{}},
+	{method: "POST", path: "/api/push/devices", tag: "Notifications", summary: "Turn on push for this browser (browser session only)", auth: "viewer", in: pushDeviceInput{}, out: store.PushDevice{}},
+	{method: "DELETE", path: "/api/push/devices/{id}", tag: "Notifications", summary: "Turn off push for one of your devices (browser session only)", auth: "viewer"},
 	{method: "GET", path: "/api/channels", tag: "Notifications", summary: "Notification channels (secrets redacted)", auth: "viewer", out: []channelView{}},
 	{method: "POST", path: "/api/channels", tag: "Notifications", summary: "Add a channel", auth: "admin", in: channelInput{}, out: channelView{}},
 	{method: "POST", path: "/api/channels/test", tag: "Notifications", summary: "Send a test message with unsaved settings", auth: "admin", in: channelInput{}},

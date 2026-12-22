@@ -23,6 +23,10 @@ type Notifier struct {
 	hc  *http.Client
 	log *slog.Logger
 	wg  sync.WaitGroup
+	// pushHC reaches push services; tests point it at a fake one.
+	pushHC *http.Client
+	pushMu sync.Mutex
+	keys   vapidKeys
 	// Backoff between attempts; tests shorten it.
 	Backoff []time.Duration
 	// OnSent is called after each attempt (tests, live updates).
@@ -31,7 +35,7 @@ type Notifier struct {
 
 // New creates a notifier.
 func New(st *store.Store, box *secretbox.Box, log *slog.Logger) *Notifier {
-	return &Notifier{st: st, box: box, log: log, hc: &http.Client{Timeout: 20 * time.Second},
+	return &Notifier{st: st, box: box, log: log, pushHC: pushClient(), hc: &http.Client{Timeout: 20 * time.Second},
 		Backoff: []time.Duration{5 * time.Second, 30 * time.Second}}
 }
 
@@ -58,8 +62,15 @@ func (n *Notifier) Open(ch store.Channel) (Config, error) {
 func (n *Notifier) Test(ctx context.Context, typ string, c Config, link string) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	return Send(ctx, n.hc, typ, c, Message{Kind: "test", Title: "Mindon test notification",
+	return n.send(ctx, typ, c, Message{Kind: "test", Title: "Mindon test notification",
 		Body: "If you can read this, Mindon can reach this channel.", Link: link, Time: time.Now()})
+}
+
+func (n *Notifier) send(ctx context.Context, typ string, c Config, m Message) error {
+	if typ == "push" {
+		return n.sendPush(ctx, m)
+	}
+	return Send(ctx, n.hc, typ, c, m)
 }
 
 // Dispatch sends m to each enabled channel in the background, retrying
@@ -100,7 +111,7 @@ func (n *Notifier) deliver(ctx context.Context, ch store.Channel, monitorID int6
 	cfg, err := n.Open(ch)
 	for attempt := 0; err == nil; attempt++ {
 		sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err = Send(sctx, n.hc, ch.Type, cfg, m)
+		err = n.send(sctx, ch.Type, cfg, m)
 		cancel()
 		if err == nil || attempt >= len(n.Backoff) || ctx.Err() != nil {
 			break

@@ -117,3 +117,37 @@ func TestPausedServerDropsSamples(t *testing.T) {
 		t.Fatal("pausing kept the stale live view")
 	}
 }
+
+func TestContainerCPUIsShareOfServer(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.EnsureLocalSystem(ctx, "local", "x")
+	send := func(s *Service) float64 {
+		env, _ := protocol.New(protocol.TypeMetricsContainers, protocol.ContainerMetrics{Containers: []protocol.ContainerStat{{DockerID: "a", Name: "mq", State: "running", CPU: 200}}})
+		if err := s.Handle(ctx, "local", env); err != nil {
+			t.Fatal(err)
+		}
+		return s.Snapshot("local").Containers[0].CPU
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := New(st, live.NewBroker(), log)
+	if err := s.Hello(ctx, "local", protocol.Hello{SystemInfo: protocol.SystemInfo{Cores: 8}}); err != nil {
+		t.Fatal(err)
+	}
+	// Two full cores of eight are a quarter of the server.
+	if got := send(s); got != 25 {
+		t.Fatalf("live CPU %v, want 25", got)
+	}
+	var stored float64
+	if err := st.R.QueryRow(`SELECT cpu FROM metrics_container_raw`).Scan(&stored); err != nil || stored != 25 {
+		t.Fatalf("stored CPU %v %v", stored, err)
+	}
+	// Without a hello since the hub started, the stored core count is used.
+	if got := send(New(st, live.NewBroker(), log)); got != 25 {
+		t.Fatalf("CPU from stored cores %v, want 25", got)
+	}
+}

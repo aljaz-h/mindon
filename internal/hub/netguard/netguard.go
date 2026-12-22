@@ -52,3 +52,28 @@ func Blocked(ip net.IP) bool {
 	}
 	return false
 }
+
+// ErrPrivateAddress is returned when PublicDialer would leave the internet.
+var ErrPrivateAddress = errors.New("this address is not on the public internet")
+
+// PublicDialer connects only to public internet addresses. It is for URLs
+// any signed-in person can set, like a browser's push endpoint, which must
+// not become a way to reach the hub's own network.
+func PublicDialer() *net.Dialer {
+	return &net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		if !public(net.ParseIP(host)) {
+			return ErrPrivateAddress
+		}
+		return nil
+	}}
+}
+
+var sharedRange = net.IPNet{IP: net.IPv4(100, 64, 0, 0).To4(), Mask: net.CIDRMask(10, 32)} // CGNAT, Tailscale
+
+func public(ip net.IP) bool {
+	return ip != nil && !Blocked(ip) && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !sharedRange.Contains(ip)
+}

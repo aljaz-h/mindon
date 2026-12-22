@@ -481,7 +481,7 @@ export function ApiKeysCard() {
         <p>{t("keys.explain")}</p>
         <p>
           {t("keys.metrics", { url: metricsURL })}{" "}
-          <a className="text-link hover:underline" href="/api/openapi.json" target="_blank" rel="noreferrer">
+          <a className="text-link underline" href="/api/openapi.json" target="_blank" rel="noreferrer">
             {t("keys.docs")}
           </a>
         </p>

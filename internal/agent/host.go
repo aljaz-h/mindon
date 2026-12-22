@@ -96,6 +96,9 @@ func (c *Collector) collectHost(ctx context.Context) protocol.HostMetrics {
 	m.Disks = diskUsage(ctx)
 	m.Detail = c.collectDetail(ctx, now, m.Disks)
 	m.Docker = c.dockerDisk()
+	m.GPUs = c.gpus()
+	gpuDetail(m.GPUs, m.Detail)
+	m.DiskHealth = c.diskHealth()
 	return m
 }
 

@@ -22,6 +22,8 @@ export interface LogPrefs {
   showStopped: boolean;
   /** Container list: group by compose project or shared name. */
   groupStacks: boolean;
+  /** Show the colours the app itself wrote. */
+  colors: boolean;
   /** The level as a coloured dot instead of a word. */
   levelDot: boolean;
   /** Mark lines with "out" or "err". */
@@ -30,6 +32,8 @@ export interface LogPrefs {
   dateFormat: "auto" | "iso" | "dmy" | "mdy";
   /** Ctrl+F (⌘F) searches the logs instead of the page. */
   ctrlF: boolean;
+  /** P, D, C and I act on the active log pane without a modifier. */
+  singleKeys: boolean;
   /** Containers pinned to the top of the list. */
   pinned: number[];
 }
@@ -46,11 +50,13 @@ export const defaultLogPrefs: LogPrefs = {
   appIcons: true,
   showStopped: true,
   groupStacks: true,
+  colors: true,
   levelDot: false,
   streamLabels: false,
   timeFormat: "24h",
   dateFormat: "auto",
   ctrlF: true,
+  singleKeys: true,
   pinned: [],
 };
 

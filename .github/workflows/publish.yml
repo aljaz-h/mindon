@@ -27,6 +27,14 @@ jobs:
             dockerfile: deploy/Dockerfile
           - name: mindon-agent
             dockerfile: deploy/agent.Dockerfile
+          # The same programs on a glibc base, so the NVIDIA container
+          # runtime's nvidia-smi can run inside. No arm/v7: no such drivers.
+          - name: mindon
+            dockerfile: deploy/Dockerfile
+            suffix: -nvidia
+          - name: mindon-agent
+            dockerfile: deploy/agent.Dockerfile
+            suffix: -nvidia
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -42,9 +50,10 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           image=ghcr.io/aljaz-h/${{ matrix.name }}
-          tags="$image:edge"
+          s="${{ matrix.suffix }}"
+          tags="$image:edge$s"
           if [ -n "$VERSION" ]; then
-            tags="$tags,$image:$VERSION,$image:${VERSION%.*},$image:latest"
+            tags="$tags,$image:$VERSION$s,$image:${VERSION%.*}$s,$image:latest$s"
             echo "build=$VERSION" >> "$GITHUB_OUTPUT"
           else
             base=$(sed -nE 's/^var Version = "(.*)"/\1/p' internal/version/version.go)
@@ -55,11 +64,13 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          platforms: ${{ matrix.suffix && 'linux/amd64,linux/arm64' || 'linux/amd64,linux/arm64,linux/arm/v7' }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: org.opencontainers.image.source=https://github.com/aljaz-h/mindon
-          build-args: VERSION=${{ steps.meta.outputs.build }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.build }}
+            ${{ matrix.suffix && 'BASE_IMAGE=gcr.io/distroless/base-debian12' || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -72,7 +83,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           check-latest: true
       - name: Build static agent binaries
         run: |

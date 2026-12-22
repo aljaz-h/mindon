@@ -226,6 +226,9 @@ func run() error {
 // startLocalAgent monitors the machine the hub runs on, in-process.
 func startLocalAgent(ctx context.Context, cfg config.Config, st *store.Store, in *ingest.Service, rl *relay.Relay, log *slog.Logger) error {
 	col := agent.NewCollector(cfg.DockerSocket, log)
+	if cfg.DiskHealth {
+		col.EnableDiskHealth()
+	}
 	info := col.SystemInfo(ctx)
 	name := cfg.LocalName
 	if name == "" {

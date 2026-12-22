@@ -31,6 +31,7 @@ test("log menus: range, levels, inspect, pin, clear", async ({ page }) => {
   const levels = pane.getByRole("group", { name: "Level" });
   await levels.getByRole("button", { name: /^Error/ }).click();
   await expect(pane.locator("[role=log]").getByText(/INFO request/)).toHaveCount(0);
+  await expect(pane.getByText(/Showing error only/)).toBeVisible();
   await levels.getByRole("button", { name: /^Info/ }).click();
   await expect(pane.locator("[role=log]").getByText(/INFO request/).first()).toBeVisible();
   await levels.getByRole("button", { name: /^All/ }).click();
@@ -50,6 +51,15 @@ test("log menus: range, levels, inspect, pin, clear", async ({ page }) => {
   await expect(list.getByText("Pinned")).toBeVisible();
   await page.keyboard.press("Control+Shift+L");
   await expect(pane.getByText(/Cleared/)).toBeVisible();
+  await page.keyboard.press("p");
+  await expect(list.getByText("Pinned")).toHaveCount(0);
+
+  // Single keys can be turned off; the menu then stops listing them.
+  await page.goto("/settings?tab=viewer");
+  await page.getByRole("switch", { name: /Single-key shortcuts/ }).click();
+  await page.goBack();
+  await expect(pane.getByText(/INFO request \d+ served/).first()).toBeVisible({ timeout: 20_000 });
+  await pane.locator("[role=log]").click();
   await page.keyboard.press("p");
   await expect(list.getByText("Pinned")).toHaveCount(0);
 });

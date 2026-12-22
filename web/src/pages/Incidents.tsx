@@ -89,7 +89,7 @@ function IncidentList() {
         ) : list.length === 0 ? (
           <EmptyState icon={<CheckCircle2 size={28} />} title={filter === "resolved" ? "No resolved incidents yet" : "All quiet"}>
             When a monitor goes down or an alert rule fires, related alerts are grouped here into one incident with a timeline and the likely cause. Tune what fires under
-            <Link to="/incidents" search={{ tab: "rules" }} className="text-link hover:underline">
+            <Link to="/incidents" search={{ tab: "rules" }} className="text-link underline">
               {" "}
               Alert rules
             </Link>

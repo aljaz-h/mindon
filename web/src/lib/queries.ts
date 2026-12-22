@@ -34,6 +34,7 @@ import type {
   Monitor,
   MonitorDetail,
   Overview,
+  PushStatus,
   RangeName,
   SentNotification,
   StatusIncident,
@@ -67,6 +68,7 @@ export const keys = {
   monitorSeries: (id: number, range: string) => ["monitorSeries", id, range] as const,
   suggestions: ["suggestions"] as const,
   channels: ["channels"] as const,
+  push: ["push"] as const,
   notifications: ["notifications"] as const,
   maintenance: ["maintenance"] as const,
   statusPages: ["statusPages"] as const,
@@ -95,6 +97,7 @@ export const useMonitorSeries = (id: number, range: string) =>
   useQuery({ queryKey: keys.monitorSeries(id, range), queryFn: () => api<LatencyPoint[]>(`/api/monitors/${id}/series?range=${range}`), refetchInterval: 60_000 });
 export const useSuggestions = (enabled: boolean) => useQuery({ queryKey: keys.suggestions, queryFn: () => api<Suggestion[]>("/api/monitors/suggestions"), enabled });
 export const useChannels = () => useQuery({ queryKey: keys.channels, queryFn: () => api<Channel[]>("/api/channels") });
+export const usePush = () => useQuery({ queryKey: keys.push, queryFn: () => api<PushStatus>("/api/push") });
 export const useNotifications = () => useQuery({ queryKey: keys.notifications, queryFn: () => api<SentNotification[]>("/api/notifications") });
 export const useMaintenance = () => useQuery({ queryKey: keys.maintenance, queryFn: () => api<MaintenanceWindow[]>("/api/maintenance") });
 export const useStatusPages = () => useQuery({ queryKey: keys.statusPages, queryFn: () => api<StatusPage[]>("/api/status-pages") });

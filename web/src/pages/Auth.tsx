@@ -9,7 +9,7 @@ import { keys } from "../lib/queries";
 import type { Me, SetupStatus } from "../lib/types";
 
 const input =
-  "h-12 w-full rounded-lg border border-border bg-input px-4 text-[16px] outline-none placeholder:text-[#71717a] focus:border-accent";
+  "h-12 w-full rounded-lg border border-border bg-input px-4 text-[16px] outline-none placeholder:text-[#8b8b94] focus:border-accent";
 
 function Shell({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
   return (

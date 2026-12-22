@@ -21,7 +21,7 @@ import (
 )
 
 // Channel types.
-var Types = []string{"discord", "telegram", "ntfy", "gotify", "slack", "email", "webhook"}
+var Types = []string{"discord", "telegram", "ntfy", "gotify", "slack", "email", "webhook", "push", "shoutrrr"}
 
 // Config holds every channel type's settings; each type uses a few fields.
 type Config struct {
@@ -44,7 +44,7 @@ type Config struct {
 	From     string `json:"from,omitempty"`
 	To       string `json:"to,omitempty"`
 	Security string `json:"security,omitempty"` // starttls (default), tls, none
-	// webhook
+	// webhook, shoutrrr (a service URL like pushover://…)
 	URL          string            `json:"url,omitempty"`
 	Method       string            `json:"method,omitempty"`
 	Headers      map[string]string `json:"headers,omitempty"`
@@ -92,6 +92,10 @@ func (c Config) Validate(typ string) error {
 			return errors.New("security must be starttls, tls or none")
 		}
 		return errors.Join(need(c.Host, "SMTP host"), need(c.From, "From"), need(c.To, "To"))
+	case "push":
+		return nil // the devices are stored on their own
+	case "shoutrrr":
+		return validateServiceURL(c.URL)
 	case "webhook":
 		if c.BodyTemplate != "" {
 			if _, err := template.New("body").Funcs(funcs).Parse(c.BodyTemplate); err != nil {
@@ -206,6 +210,8 @@ func Send(ctx context.Context, hc *http.Client, typ string, c Config, m Message)
 		return postJSON(ctx, hc, u, http.Header{"X-Gotify-Key": {c.Token}}, map[string]any{"title": m.Title, "message": m.text(), "priority": prio})
 	case "webhook":
 		return sendWebhook(ctx, hc, c, m)
+	case "shoutrrr":
+		return sendService(ctx, c, m)
 	case "email":
 		return sendEmail(ctx, c, m)
 	}

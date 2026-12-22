@@ -25,6 +25,26 @@
   --radius-card: 12px;
 }
 
+/* Terminal colours in log lines, readable on the dark background. */
+:root {
+  --ansi-black: #83838d;
+  --ansi-red: #f87171;
+  --ansi-green: #4ade80;
+  --ansi-yellow: #fbbf24;
+  --ansi-blue: #7ab3fb;
+  --ansi-magenta: #c4a7fb;
+  --ansi-cyan: #38d3d9;
+  --ansi-white: #e4e4e7;
+  --ansi-bright-black: #a1a1aa;
+  --ansi-bright-red: #fca5a5;
+  --ansi-bright-green: #86efac;
+  --ansi-bright-yellow: #fde68a;
+  --ansi-bright-blue: #93c5fd;
+  --ansi-bright-magenta: #ddd6fe;
+  --ansi-bright-cyan: #67e8f9;
+  --ansi-bright-white: #ffffff;
+}
+
 html,
 body,
 #root {

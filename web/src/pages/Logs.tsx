@@ -146,7 +146,7 @@ export function LogsPage() {
                 key={panes[active]}
                 containerId={panes[active] || null}
                 container={byId.get(panes[active])}
-                active
+                active={false}
                 split
                 canSplit={false}
                 now={now}

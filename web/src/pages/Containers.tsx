@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { PageHeader } from "../components/PageHeader";
 import { Card, EmptyState, ErrorBox, Pill, Skeleton } from "../components/ui";
 import { t } from "../i18n";
-import { bytes, clock, pct, rate } from "../lib/format";
+import { bytes, clock, cpuPct, pct, rate } from "../lib/format";
 import { useNow, useStored } from "../lib/hooks";
 import { useContainers, useImageUpdates, useOverview } from "../lib/queries";
 import { byContainer, effectiveStatus } from "../lib/updates";
@@ -62,7 +62,7 @@ export function ContainersPage() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Fuzzy find by name, image or server…"
-          className="h-11 w-full max-w-md flex-1 rounded-lg border border-border bg-card px-4 text-[15px] outline-none placeholder:text-[#71717a] focus:border-accent"
+          className="h-11 w-full max-w-md flex-1 rounded-lg border border-border bg-card px-4 text-[15px] outline-none placeholder:text-[#8b8b94] focus:border-accent"
         />
         <div role="group" aria-label="Layout" className="ml-auto flex rounded-lg border border-border bg-card p-1">
           {(
@@ -175,7 +175,7 @@ export function ContainersPage() {
                               <td className="px-5 py-3">
                                 <HealthCell health={c.health} />
                               </td>
-                              <td className="tabular px-5 py-3">{c.state === "running" ? pct(c.cpu) : <span className="text-muted">—</span>}</td>
+                              <td className="tabular px-5 py-3">{c.state === "running" ? cpuPct(c.cpu) : <span className="text-muted">—</span>}</td>
                               <td className="tabular px-5 py-3">
                                 <MemCell c={c} hostRam={ram.get(c.systemId) ?? 0} />
                               </td>
@@ -228,7 +228,7 @@ function StackRow({ stack, open, onToggle, hostRam }: { stack: Stack<ContainerRo
           )}
         </button>
       </td>
-      <td className="tabular px-5 py-2.5 text-sm text-muted">{running.length ? pct(cpu) : "—"}</td>
+      <td className="tabular px-5 py-2.5 text-sm text-muted">{running.length ? cpuPct(cpu) : "—"}</td>
       <td className="tabular px-5 py-2.5 text-sm text-muted">{running.length ? bytes(mem) + (hostRam ? ` · ${pct((mem / hostRam) * 100)}` : "") : "—"}</td>
       <td className="tabular px-5 py-2.5 text-sm text-muted">{running.length ? rate(net) : "—"}</td>
       <td />
@@ -249,14 +249,14 @@ function PortsCell({ ports }: { ports?: string[] | null }) {
   if (!ports?.length) return <span>—</span>;
   const pub = [...new Set(ports.map((p) => p.split(":")[0]))];
   return (
-    <span title={ports.join(", ")} className="block max-w-[160px] truncate">
+    <span title={ports.join(", ")} className="block max-w-[110px] truncate">
       {pub.slice(0, 3).join(", ")}
       {pub.length > 3 && ` +${pub.length - 3}`}
     </span>
   );
 }
 
-type SortKey = "name" | "system" | "cpu" | "mem" | "net" | "health" | "image" | "status" | "updated";
+type SortKey = "name" | "system" | "cpu" | "mem" | "net" | "health" | "status" | "updated";
 
 const healthRank: Record<string, number> = { unhealthy: 0, starting: 1, healthy: 2 };
 
@@ -274,8 +274,6 @@ function sortValue(c: ContainerRow, key: SortKey): number | string {
       return c.state === "running" ? c.netRx + c.netTx : -1;
     case "health":
       return healthRank[c.health ?? ""] ?? 3;
-    case "image":
-      return c.image.toLowerCase();
     case "status":
       return c.state === "running" ? 1 : 0;
     case "updated":
@@ -307,6 +305,9 @@ function FlatTable({
       return c * dir || a.name.localeCompare(b.name);
     });
   }, [rows, sort]);
+  // Columns nothing fills only push the others off the screen.
+  const hasHealth = rows.some((c) => c.health);
+  const hasPorts = rows.some((c) => c.ports?.length);
   if (rows.length === 0) {
     return (
       <Card>
@@ -329,25 +330,24 @@ function FlatTable({
   return (
     <Card>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[1000px] border-collapse">
+        <table className="w-full min-w-[900px] border-collapse">
           <thead>
             <tr className="whitespace-nowrap text-left text-[14px] text-muted">
               {head("name", "Name")}
               {head("system", "Server")}
+              {head("status", "Status")}
               {head("cpu", "CPU")}
               {head("mem", "Memory")}
               {head("net", "Net I/O")}
-              {head("health", "Health")}
-              <th className="px-3 py-3 font-normal">Ports</th>
-              {head("image", "Image")}
-              {head("status", "Status")}
+              {hasHealth && head("health", "Health")}
+              {hasPorts && <th className="px-3 py-3 font-normal">Ports</th>}
               {head("updated", "Updated")}
             </tr>
           </thead>
           <tbody>
             {sorted.map((c) => (
               <tr key={`${c.systemId}/${c.id || c.name}`} className="whitespace-nowrap border-t border-divider hover:bg-card-hover">
-                <td className="px-3 py-3 font-mono text-[15px] font-semibold">
+                <td className="px-3 py-2.5 font-mono text-[14px] font-semibold">
                   <span className="inline-flex items-center gap-2.5 align-middle">
                     <ContainerIcon image={c.image} name={c.name} size={16} />
                     {c.id ? (
@@ -359,29 +359,33 @@ function FlatTable({
                     )}
                   </span>
                   <UpdateBadge u={effectiveStatus(updates.get(c.id), c)} />
+                  <span className="block max-w-[185px] truncate pl-[26px] text-[12px] font-normal text-muted" title={c.image}>
+                    {c.image}
+                  </span>
                 </td>
                 <td className="px-3 py-3 text-[15px]">
                   <Link to="/servers/$id" params={{ id: c.systemId }} className="text-muted hover:text-text hover:underline">
                     {c.systemName}
                   </Link>
                 </td>
-                <td className="tabular px-3 py-3">{c.state === "running" ? pct(c.cpu) : <span className="text-muted">—</span>}</td>
+                <td className="px-3 py-3">
+                  <ContainerStatus c={c} now={now} />
+                </td>
+                <td className="tabular px-3 py-3">{c.state === "running" ? cpuPct(c.cpu) : <span className="text-muted">—</span>}</td>
                 <td className="tabular px-3 py-3">
                   <MemCell c={c} hostRam={ram.get(c.systemId) ?? 0} />
                 </td>
                 <td className="tabular px-3 py-3 text-muted">{c.state === "running" ? rate(c.netRx + c.netTx) : "—"}</td>
-                <td className="px-3 py-3">
-                  <HealthCell health={c.health} />
-                </td>
-                <td className="px-3 py-3 font-mono text-[13px] text-muted">
-                  <PortsCell ports={c.ports} />
-                </td>
-                <td className="max-w-[170px] truncate px-3 py-3 font-mono text-[13px] text-muted" title={c.image}>
-                  {c.image}
-                </td>
-                <td className="px-3 py-3">
-                  <ContainerStatus c={c} now={now} />
-                </td>
+                {hasHealth && (
+                  <td className="px-3 py-3">
+                    <HealthCell health={c.health} />
+                  </td>
+                )}
+                {hasPorts && (
+                  <td className="px-3 py-3 font-mono text-[13px] text-muted">
+                    <PortsCell ports={c.ports} />
+                  </td>
+                )}
                 <td className="tabular px-3 py-3 text-[14px] text-muted" title={c.updatedAt ? new Date(c.updatedAt).toLocaleString() : "No sample since the hub started"}>
                   {c.updatedAt ? clock(c.updatedAt) : "—"}
                 </td>

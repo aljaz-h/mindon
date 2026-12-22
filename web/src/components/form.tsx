@@ -2,9 +2,9 @@ import { clsx } from "clsx";
 import type { ReactNode } from "react";
 
 export const inputClass =
-  "h-11 w-full rounded-lg border border-border bg-input px-3 text-[15px] outline-none placeholder:text-[#71717a] focus:border-accent disabled:text-muted";
+  "h-11 w-full rounded-lg border border-border bg-input px-3 text-[15px] outline-none placeholder:text-[#8b8b94] focus:border-accent disabled:text-muted";
 export const textareaClass =
-  "w-full rounded-lg border border-border bg-input px-3 py-2 font-mono text-[13px] outline-none placeholder:text-[#71717a] focus:border-accent";
+  "w-full rounded-lg border border-border bg-input px-3 py-2 font-mono text-[13px] outline-none placeholder:text-[#8b8b94] focus:border-accent";
 
 /** A labelled form control with an optional hint underneath (kept out of
  * the label so the control's accessible name stays short). */

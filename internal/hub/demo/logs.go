@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -132,7 +133,7 @@ func (l *link) stream(ctx context.Context, req protocol.LogsSubscribe, reply fun
 	}
 	var past []protocol.LogLine
 	for i := n; i > 0; i-- {
-		past = append(past, gen.lines(now.Add(-time.Duration(i)*gen.every))...)
+		past = append(past, colored(gen.lines(now.Add(-time.Duration(i)*gen.every)))...)
 	}
 	if len(past) > 0 {
 		reply(protocol.TypeLogsChunk, protocol.LogsChunk{Sub: req.Sub, Lines: past})
@@ -148,7 +149,7 @@ func (l *link) stream(ctx context.Context, req protocol.LogsSubscribe, reply fun
 			return
 		case <-time.After(wait):
 		}
-		reply(protocol.TypeLogsChunk, protocol.LogsChunk{Sub: req.Sub, Lines: gen.lines(time.Now())})
+		reply(protocol.TypeLogsChunk, protocol.LogsChunk{Sub: req.Sub, Lines: colored(gen.lines(time.Now()))})
 	}
 }
 
@@ -182,6 +183,19 @@ func newGenerator(host string, c fakeContainer) *generator {
 		every = 8 * time.Second
 	}
 	return &generator{kind: kind, every: every, r: rand.New(rand.NewPCG(fnv64(host+c.name), uint64(time.Now().UnixNano())))}
+}
+
+var demoLevels = regexp.MustCompile(`\[(INF|WRN|DBG|ERR)\]`)
+
+// colored paints the level the way Serilog's console does.
+func colored(lines []protocol.LogLine) []protocol.LogLine {
+	paint := map[string]string{"[INF]": "36", "[WRN]": "33;1", "[DBG]": "90", "[ERR]": "31;1"}
+	for i, l := range lines {
+		if c := demoLevels.ReplaceAllStringFunc(l.Msg, func(m string) string { return "\x1b[" + paint[m] + "m" + m + "\x1b[0m" }); c != l.Msg {
+			lines[i].Color = c
+		}
+	}
+	return lines
 }
 
 func pick[T any](g *generator, opts ...T) T { return opts[g.r.IntN(len(opts))] }

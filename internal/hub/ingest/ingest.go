@@ -87,6 +87,9 @@ type Service struct {
 	detailMu sync.Mutex
 	detail   map[string]*detailAcc // systemID -> the minute being collected
 
+	coresMu sync.Mutex
+	cores   map[string]int // systemID -> logical CPUs, from its hello
+
 	pausedMu sync.RWMutex
 	paused   map[string]bool
 }
@@ -134,7 +137,7 @@ type detailAcc struct {
 // New creates the ingest service.
 func New(st *store.Store, broker *live.Broker, log *slog.Logger) *Service {
 	return &Service{st: st, live: broker, log: log, snaps: map[string]*Snapshot{}, health: map[string]string{},
-		images: map[string]map[string]store.ImageState{}, started: time.Now(), detail: map[string]*detailAcc{}, paused: map[string]bool{}}
+		images: map[string]map[string]store.ImageState{}, started: time.Now(), detail: map[string]*detailAcc{}, paused: map[string]bool{}, cores: map[string]int{}}
 }
 
 // Snapshot returns a copy of a system's latest state.
@@ -173,6 +176,9 @@ func (s *Service) Hello(ctx context.Context, systemID string, h protocol.Hello) 
 	if err := s.st.UpdateSystemInfo(ctx, systemID, h); err != nil {
 		return fmt.Errorf("update system info: %w", err)
 	}
+	s.coresMu.Lock()
+	s.cores[systemID] = h.Cores
+	s.coresMu.Unlock()
 	sys, err := s.st.System(ctx, systemID)
 	if err != nil {
 		return err
@@ -282,7 +288,29 @@ func (s *Service) hostMetrics(ctx context.Context, systemID string, ts int64, m 
 	return nil
 }
 
+// coresOf is a server's CPU count: from its last hello, else as stored.
+func (s *Service) coresOf(ctx context.Context, systemID string) int {
+	s.coresMu.Lock()
+	defer s.coresMu.Unlock()
+	if n := s.cores[systemID]; n > 0 {
+		return n
+	}
+	sys, err := s.st.System(ctx, systemID)
+	if err != nil || sys.Cores < 1 {
+		return 1
+	}
+	s.cores[systemID] = sys.Cores
+	return sys.Cores
+}
+
 func (s *Service) containerMetrics(ctx context.Context, systemID string, ts int64, m protocol.ContainerMetrics) error {
+	// Agents send CPU the way Docker counts it (100 = one core). Everything
+	// past this point is a share of the whole server, 0-100.
+	if n := s.coresOf(ctx, systemID); n > 1 {
+		for i := range m.Containers {
+			m.Containers[i].CPU /= float64(n)
+		}
+	}
 	changed := s.imageChanges(ctx, systemID, m)
 	ids, err := s.st.SaveContainerMetrics(ctx, systemID, ts, m)
 	if err != nil {

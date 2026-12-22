@@ -71,7 +71,7 @@ export function UpdatesPage() {
         <p className="mb-6 rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted">
           {t("updates.off")}{" "}
           {canManage(me.data) && (
-            <Link to="/settings" search={{ tab: "updates" }} className="text-link hover:underline">
+            <Link to="/settings" search={{ tab: "updates" }} className="text-link underline">
               {t("updates.openSettings")}
             </Link>
           )}
